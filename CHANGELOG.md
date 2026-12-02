@@ -29,6 +29,9 @@
   click, so clicking Build leaves the cursor in the editor.
 - Icon-only buttons (explorer actions, panel controls, tab close, problem counters) have
   accessible names.
+- Material 3 colours: UI roles generated (tonal spot) from the teal seed 4F6F6B for dark and
+  light, replacing the VS Code Dark/Light Modern workbench colours; syntax colours unchanged.
+  Build is a filled primary button; panels have 12 px corners, menus 8 px; titles use weight 500.
 - Selection bar: Emphasis and Typewriter buttons read *e* and a monospace T.
 - Chevrons are readable in the light theme.
 - The window's minimum width is 640 px; the Problems filter hides when the panel is too narrow.

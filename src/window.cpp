@@ -404,7 +404,7 @@ static void setGlyph(QAbstractButton *button, const char *path)
 {
     const QByteArray svg = QByteArray(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d=")") + path + R"("/></svg>)";
     button->setText({});
-    button->setIcon(QIcon(svgPixmap(svg.constData(), "#ADB7C4", 14)));
+    button->setIcon(QIcon(svgPixmap(svg.constData(), "#BEC9C6", 14)));
     button->setIconSize(QSize(14, 14));
 }
 
@@ -423,12 +423,12 @@ static void styleProblemCounters(QToolButton *errorCount, QToolButton *warningCo
 {
     static const char *errorSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/></svg>)";
     static const char *warningSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3.2m0 1.6v.1"/></svg>)";
-    const QByteArray mutedHex = themeColor("#8793A2").name().toUtf8();
-    const QByteArray errHex = built ? themeColor("#F14C4C").name().toUtf8() : mutedHex;
+    const QByteArray mutedHex = themeColor("#899391").name().toUtf8(); // outline: inactive until a build
+    const QByteArray errHex = built ? themeColor("#FFB4AB").name().toUtf8() : mutedHex;
     const QByteArray warnHex = built ? themeColor("#CCA700").name().toUtf8() : mutedHex;
     errorCount->setIcon(QIcon(svgPixmap(errorSvg, errHex.constData(), 14)));
     warningCount->setIcon(QIcon(svgPixmap(warningSvg, warnHex.constData(), 14)));
-    const QString style = built ? QString() : themed("color:#8793A2;");
+    const QString style = built ? QString() : themed("color:#899391;");
     errorCount->setStyleSheet(style);
     warningCount->setStyleSheet(style);
     errorCount->setToolTip(built ? "Errors · F8" : "Build to check for problems");
@@ -453,7 +453,7 @@ static QIcon fileIcon(const QString &fileName)
         {"tex", {tex, "#8DC149"}}, {"ltx", {tex, "#8DC149"}}, {"bib", {bib, "#CBCB41"}},
         {"sty", {style, "#A074C4"}}, {"cls", {style, "#A074C4"}}, {"pdf", {pdf, "#CC3E44"}},
         {"png", {image, "#A074C4"}}, {"jpg", {image, "#A074C4"}}, {"jpeg", {image, "#A074C4"}}, {"svg", {image, "#A074C4"}}};
-    auto [svg, color] = kinds.value(suffix, {other, "#7C8794"});
+    auto [svg, color] = kinds.value(suffix, {other, "#899391"});
     QIcon icon(svgPixmap(svg, color, 16));
     icons.insert(suffix, icon);
     return icon;
@@ -487,12 +487,12 @@ protected:
         QPainterPath outside, inside;
         outside.addRect(rect());
         inside.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-        painter.fillPath(outside.subtracted(inside), themeColor("#0E1013"));
-        painter.setPen(themeColor("#22272E"));
+        painter.fillPath(outside.subtracted(inside), themeColor("#1A2120"));
+        painter.setPen(themeColor("#3F4947"));
         painter.drawPath(inside);
     }
 private:
-    static constexpr int radius = 6;
+    static constexpr int radius = 12; // M3 medium shape
     void place()
     {
         QRect area = parentWidget()->rect();
@@ -797,7 +797,7 @@ Window::Window() : m_runner(this)
     auto *focusButton = new QToolButton;
     focusButton->setObjectName("focusButton");
     focusButton->setText("Focus");
-    focusButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>)", "#ADB7C4", 14)));
+    focusButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>)", "#BEC9C6", 14)));
     focusButton->setIconSize(QSize(14, 14));
     focusButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     focusButton->setToolTip("Focus · Ctrl+Alt+Z");
@@ -805,8 +805,8 @@ Window::Window() : m_runner(this)
     bar->addWidget(focusButton);
     // Each control sits with what it acts on: Build with the editor tabs, zoom and pages with the PDF.
     // VS Code-style editor action: outlined run triangle, a stop square while building.
-    m_runIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M4.5 2.8v10.4L12.8 8z"/></svg>)", "#ADB7C4", 16));
-    m_stopIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/></svg>)", "#F48771", 16));
+    m_runIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M4.5 2.8v10.4L12.8 8z"/></svg>)", "#003733", 16));
+    m_stopIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/></svg>)", "#003733", 16));
     m_build = new QPushButton;
     m_build->setObjectName("editorAction");
     m_build->setIcon(m_runIcon);
@@ -897,7 +897,7 @@ Window::Window() : m_runner(this)
     m_darkButton->setText("Dark");
     m_darkButton->setCheckable(true);
     m_darkButton->setToolTip("Dark PDF pages (images are inverted too)");
-    m_darkButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>)", "#ADB7C4", 14)));
+    m_darkButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>)", "#BEC9C6", 14)));
     m_darkButton->setIconSize(QSize(14, 14));
     m_darkButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); // a toggle, drawn like the other state buttons (Focus, Build)
     connect(m_darkButton, &QToolButton::toggled, this, [this](bool on) { m_pdf->setDarkPages(on); });
@@ -1093,8 +1093,8 @@ Window::Window() : m_runner(this)
         auto *button = new QToolButton;
         button->setObjectName("navButton");
         button->setAccessibleName(tip.section(" · ", 0, 0));
-        QIcon icon(svgPixmap(svg, "#ADB7C4", 16));
-        icon.addPixmap(svgPixmap(svg, "#464E58", 16), QIcon::Disabled); // Qt's own greying barely dims it
+        QIcon icon(svgPixmap(svg, "#BEC9C6", 16));
+        icon.addPixmap(svgPixmap(svg, "#5D6462", 16), QIcon::Disabled); // Qt's own greying barely dims it
         button->setIcon(icon);
         button->setIconSize(QSize(16, 16));
         button->setToolTip(tip);
@@ -1229,7 +1229,7 @@ Window::Window() : m_runner(this)
     {
         auto *button = new QToolButton;
         button->setObjectName("explorerAction");
-        button->setIcon(QIcon(svgPixmap(svg, "#ADB7C4", 16)));
+        button->setIcon(QIcon(svgPixmap(svg, "#BEC9C6", 16)));
         button->setIconSize(QSize(16, 16));
         button->setToolTip(tip);
         button->setAccessibleName(tip.section(" · ", 0, 0));
@@ -1278,7 +1278,7 @@ Window::Window() : m_runner(this)
     auto icon = [](const char *svg)
     {
         QIcon result;
-        for (auto [color, state] : {std::pair{"#8793A2", QIcon::Off}, std::pair{"#D2D7DE", QIcon::On}})
+        for (auto [color, state] : {std::pair{"#BEC9C6", QIcon::Off}, std::pair{"#DDE4E2", QIcon::On}})
             result.addPixmap(svgPixmap(svg, color, 24), QIcon::Normal, state);
         return result;
     };
@@ -1335,12 +1335,12 @@ Window::Window() : m_runner(this)
     emptyLayout->setSpacing(8);
     auto *emptyTitle = new QLabel("No problems yet");
     emptyTitle->setObjectName("emptyTitle");
-    emptyTitle->setStyleSheet(themed("font-weight:bold; color:#ADB7C4;"));
+    emptyTitle->setStyleSheet(themed("font-weight:500; color:#BEC9C6;"));
     auto *emptyText = new QLabel("Build the document to check it. Warnings and errors appear here, and F8 steps through them.");
     emptyText->setObjectName("emptyText");
     emptyText->setWordWrap(true);
     emptyText->setAlignment(Qt::AlignCenter);
-    emptyText->setStyleSheet(themed("color:#8793A2;"));
+    emptyText->setStyleSheet(themed("color:#BEC9C6;"));
     auto *emptyBuild = new QPushButton("Build · F5");
     emptyBuild->setObjectName("primary");
     connect(emptyBuild, &QPushButton::clicked, this, &Window::build);
@@ -1411,7 +1411,7 @@ Window::Window() : m_runner(this)
     {
         auto *button = new QToolButton;
         button->setObjectName("panelAction");
-        button->setIcon(QIcon(svgPixmap(svg, "#ADB7C4", 16)));
+        button->setIcon(QIcon(svgPixmap(svg, "#BEC9C6", 16)));
         button->setToolTip(tip);
         button->setAccessibleName(tip.section(" · ", 0, 0));
         panelLayout->addWidget(button);
@@ -1501,7 +1501,7 @@ Window::Window() : m_runner(this)
         styleProblemCounters(m_errorCount, m_warningCount, true);
         int errors = int(std::count_if(problems.cbegin(), problems.cend(), [](const Problem &p) { return p.error; }));
         int warnings = int(problems.size()) - errors;
-        m_status->setStyleSheet(success ? QString() : themed("color:#F48771;"));
+        m_status->setStyleSheet(success ? QString() : themed("color:#FFB4AB;"));
         if (success)
             keepStatus(warnings ? QString("Build succeeded · %1 warning%2").arg(warnings).arg(warnings == 1 ? "" : "s") : "Build succeeded");
         else
@@ -1710,7 +1710,7 @@ void Window::refreshOutline()
             while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
         auto *item = parents.isEmpty() ? new QTreeWidgetItem(m_outline) : new QTreeWidgetItem(parents.last().second);
         static const QStringList prefixes = {"", "label  ", "file  ", "TODO  "};
-        static const QStringList colors = {"#ADB7C4", "#79BFD6", "#B294BB", "#CCA700"};
+        static const QStringList colors = {"#BEC9C6", "#79BFD6", "#B294BB", "#CCA700"};
         item->setText(0, prefixes[entry.kind] + (entry.title.isEmpty() ? "…" : entry.title));
         item->setForeground(0, themeColor(colors[entry.kind]));
         item->setData(0, Qt::UserRole, entry.line);
@@ -1761,7 +1761,7 @@ void Window::toggleZen()
     if (!m_zenHint)
     {
         m_zenHint = new QLabel("Esc to leave Focus", this);
-        m_zenHint->setStyleSheet(themed("color:#8793A2; font-size:11px;"));
+        m_zenHint->setStyleSheet(themed("color:#BEC9C6; font-size:11px;"));
         m_zenHint->adjustSize();
     }
     for (QWidget *widget : {findChild<QWidget *>("activity"), m_side, m_pdfPane, static_cast<QWidget *>(m_panel), m_topBar, static_cast<QWidget *>(statusBar())})
@@ -1813,7 +1813,7 @@ void Window::updatePageCountLabel()
     {
         m_pageCount->setTextFormat(Qt::RichText);
         m_pageCount->setText(QString("/ %1<span style=\"color:%2;\"> · last good build</span>")
-            .arg(m_pdfPages).arg(themeColor("#8793A2").name()));
+            .arg(m_pdfPages).arg(themeColor("#BEC9C6").name()));
         m_pageCount->setToolTip("The last build failed; showing the PDF from the last good build.");
     }
     else
@@ -2731,7 +2731,7 @@ void Window::updateTabButtons()
 {
     static const char *closeSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>)";
     static const char *dotSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>)";
-    static const QPixmap closePixmap = svgPixmap(closeSvg, "#ADB7C4", 16), dotPixmap = svgPixmap(dotSvg, "#ADB7C4", 16);
+    static const QPixmap closePixmap = svgPixmap(closeSvg, "#BEC9C6", 16), dotPixmap = svgPixmap(dotSvg, "#BEC9C6", 16);
     for (int i = 0; i < m_tabs->count(); ++i)
     {
         QWidget *lead = m_tabs->tabBar()->tabButton(i, QTabBar::LeftSide);
@@ -2805,7 +2805,7 @@ Window::~Window()
 // Problems panel, grouped by file like VS Code's; editors get squiggles for their file.
 void Window::setProblems(const QList<Problem> &problems, const QString &directory, bool success)
 {
-    const QByteArray errorHex = themeColor("#F14C4C").name().toUtf8();
+    const QByteArray errorHex = themeColor("#FFB4AB").name().toUtf8();
     const QByteArray warningHex = themeColor("#CCA700").name().toUtf8();
     const QIcon errorIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/></svg>)", errorHex.constData(), 16));
     const QIcon warningIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3.2m0 1.6v.1"/></svg>)", warningHex.constData(), 16));
@@ -2855,7 +2855,7 @@ void Window::setProblems(const QList<Problem> &problems, const QString &director
         {
             item->setText(1, QString("Ln %1").arg(problem.line));
             item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-            item->setForeground(1, themeColor("#8793A2"));
+            item->setForeground(1, themeColor("#BEC9C6"));
         }
         item->setToolTip(0, problem.message);
         item->setData(0, Qt::UserRole, i);
@@ -2988,7 +2988,7 @@ void Window::toggleMaximizePanel()
         if (m_vertical) m_vertical->setSizes({0, m_vertical->height()});
         if (m_panelMaximize)
         {
-            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>)", "#ADB7C4", 16)));
+            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>)", "#BEC9C6", 16)));
             m_panelMaximize->setToolTip("Restore panel");
             m_panelMaximize->setAccessibleName("Restore panel");
         }
@@ -3008,7 +3008,7 @@ void Window::toggleMaximizePanel()
         }
         if (m_panelMaximize)
         {
-            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>)", "#ADB7C4", 16)));
+            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>)", "#BEC9C6", 16)));
             m_panelMaximize->setToolTip("Maximize panel");
             m_panelMaximize->setAccessibleName("Maximize panel");
         }
@@ -3057,7 +3057,7 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         if (auto match = keyed.match(widget->toolTip()); match.hasMatch())
         {
             QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(),
-                themed(match.captured(1).toHtmlEscaped() + "&nbsp;&nbsp;<span style=\"background-color:#20252B; color:#D2D7DE; font-size:small;\">&nbsp;"
+                themed(match.captured(1).toHtmlEscaped() + "&nbsp;&nbsp;<span style=\"background-color:#1F2624; color:#DDE4E2; font-size:small;\">&nbsp;"
                     + match.captured(2).toHtmlEscaped() + "&nbsp;</span>"), widget);
             return true;
         }

@@ -1532,11 +1532,13 @@ void Tests::fontThemeAndTemplates()
     for (const auto &[name, text] : templates)
         QVERIFY2(text.contains("\\begin{document}") && text.endsWith("\\end{document}\n"), qPrintable(name));
     // The light theme maps the dark palette; the dark one leaves colours alone.
-    QCOMPARE(themeColor("#16181B"), QColor("#16181B"));
+    QCOMPARE(themeColor("#0E1514"), QColor("#0E1514"));
     setLightTheme(true);
     auto reset = qScopeGuard([] { setLightTheme(false); });
-    QCOMPARE(themeColor("#16181b"), QColor("#FFFFFF"));
-    QCOMPARE(themed("a { background:#16181B; color:#d2d7de; }"), "a { background:#FFFFFF; color:#1F1F1F; }");
+    QCOMPARE(themeColor("#0e1514"), QColor("#F4FBF9"));
+    QCOMPARE(themed("a { background:#0E1514; color:#dde4e2; }"), "a { background:#F4FBF9; color:#161D1C; }");
+    // M3 tones mirror (outlineVariant <-> onSurfaceVariant): each colour is mapped once, not back again.
+    QCOMPARE(themed("#3F4947 #BEC9C6"), "#BEC9C6 #3F4947");
     // Every colour in the sources is a key (or a light value) of the light map: an unmapped
     // background stays dark under text that turned dark, as the command palette once did.
     QSet<QString> known;
@@ -3635,7 +3637,7 @@ void Tests::problemsListColumnsAndColors()
     QVERIFY(!errRow->text(0).contains("[Ln"));
     QCOMPARE(errRow->text(1), QString("Ln 20"));
     QCOMPARE(errRow->textAlignment(1), int(Qt::AlignRight | Qt::AlignVCenter));
-    QCOMPARE(errRow->foreground(1).color(), themeColor("#8793A2"));
+    QCOMPARE(errRow->foreground(1).color(), themeColor("#BEC9C6"));
 
     auto *warnRow = group->child(1);
     QCOMPARE(warnRow->text(0), QString("Overfull hbox"));

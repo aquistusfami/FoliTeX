@@ -345,22 +345,20 @@ static bool &lightFlag()
 void setLightTheme(bool on) { lightFlag() = on; }
 bool lightTheme() { return lightFlag(); }
 
-// Dark Modern (the default) -> Light Modern, as in VS Code.
+// Dark -> light. UI roles are Material 3 (tonal spot, seed 4F6F6B, material-color-utilities);
+// the rest are syntax and file-type colours (the last two read on both themes).
 static const QHash<QString, QString> &lightColors()
 {
     static const QHash<QString, QString> colors = {
-        {"#0E1013", "#E4E4E4"}, {"#121417", "#EBEBEB"}, {"#16181B", "#FFFFFF"}, {"#1B1F24", "#F8F8F8"},
-        {"#1C2025", "#FFFFFF"}, {"#1D2024", "#F2F4F7"}, {"#20252B", "#E8E8E8"}, {"#22272E", "#E0E0E0"},
-        {"#29333B", "#DCE6F2"}, {"#303842", "#CECECE"}, {"#35434F", "#ADD6FF"}, {"#4F6F6B", "#3F7A73"},
-        {"#5C807B", "#4E8D85"}, {"#7C8794", "#69727C"}, {"#6F9692", "#3F7A73"}, {"#7DA6A0", "#3F7A73"},
-        {"#8793A2", "#6A737D"}, {"#9AA6B5", "#57606A"}, {"#ADB7C4", "#3B3B3B"}, {"#B9C3CF", "#1F1F1F"},
-        {"#D2D7DE", "#1F1F1F"}, {"#E0E5EC", "#000000"}, {"#7FA8C9", "#2F5F8A"}, {"#79BFD6", "#1C6E8C"},
+        {"#003733", "#FFFFFF"}, {"#00504B", "#006A63"}, {"#0E1514", "#F4FBF9"}, {"#161D1C", "#EFF5F3"},
+        {"#1A2120", "#E9EFED"}, {"#1F2624", "#E2E9E7"}, {"#252B2A", "#E3EAE7"}, {"#324B48", "#CCE8E4"},
+        {"#3C625E", "#B7D7D4"}, {"#3F4947", "#BEC9C6"}, {"#5D6462", "#A0A7A5"}, {"#77C8C0", "#14766F"},
+        {"#81D5CC", "#006A63"}, {"#899391", "#6F7977"}, {"#BEC9C6", "#3F4947"}, {"#CCE8E4", "#324B48"},
+        {"#DDE4E2", "#161D1C"}, {"#FFB4AB", "#BA1A1A"}, {"#7FA8C9", "#2F5F8A"}, {"#79BFD6", "#1C6E8C"},
         {"#B294BB", "#7A4E8C"}, {"#A074C4", "#8250DF"}, {"#CCA700", "#9A6700"}, {"#C8B466", "#7A6420"},
-        {"#8DC149", "#4D8C1A"}, {"#CBCB41", "#8A8A00"}, {"#F14C4C", "#E51400"}, {"#F48771", "#C72E0F"},
-        {"#7DC4B4", "#1F7A70"}, {"#DCDCAA", "#795E26"}, {"#C9A28A", "#9A4A2E"}, {"#A8C98A", "#3D7A2E"},
-        {"#CDB483", "#9A6700"}, {"#6F9080", "#4A7460"}, {"#B084B0", "#8A5A8A"}, {"#6B9DB8", "#3E6C8A"},
-        {"#1A1E23", "#F8F8F8"}, {"#1F252B", "#F2F4F7"}, {"#464E58", "#B4BAC2"},
-        {"#555555", "#555555"}, {"#CC3E44", "#CC3E44"}}; // the last two read on both themes
+        {"#8DC149", "#4D8C1A"}, {"#CBCB41", "#8A8A00"}, {"#7DC4B4", "#1F7A70"}, {"#DCDCAA", "#795E26"},
+        {"#C9A28A", "#9A4A2E"}, {"#A8C98A", "#3D7A2E"}, {"#CDB483", "#9A6700"}, {"#6F9080", "#4A7460"},
+        {"#B084B0", "#8A5A8A"}, {"#6B9DB8", "#3E6C8A"}, {"#555555", "#555555"}, {"#CC3E44", "#CC3E44"}};
     return colors;
 }
 
@@ -372,8 +370,19 @@ QColor themeColor(const QString &dark)
 QString themed(QString text)
 {
     if (!lightFlag()) return text;
-    for (auto it = lightColors().cbegin(); it != lightColors().cend(); ++it) text.replace(it.key(), it.value(), Qt::CaseInsensitive);
-    return text;
+    // One pass: M3 light and dark tones mirror each other (#3F4947 <-> #BEC9C6), so replacing
+    // colour by colour would turn some back.
+    static const QRegularExpression hex("#[0-9A-Fa-f]{6}");
+    QString result;
+    qsizetype last = 0;
+    for (auto it = hex.globalMatch(text); it.hasNext();)
+    {
+        const auto match = it.next();
+        result += QStringView(text).mid(last, match.capturedStart() - last);
+        result += lightColors().value(match.captured().toUpper(), match.captured());
+        last = match.capturedEnd();
+    }
+    return result + QStringView(text).mid(last);
 }
 
 SmoothScroll::SmoothScroll(QAbstractScrollArea *area, int wheelStep, double touchpadFactor)
@@ -677,7 +686,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     // A preview that finished rendering shows if the pointer still rests on its formula or figure.
     m_previewPopup = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint);
     m_previewPopup->setObjectName("preview");
-    m_previewPopup->setStyleSheet(themed("QLabel#preview { background:white; border:1px solid #303842; border-radius:4px; padding:8px; }"));
+    m_previewPopup->setStyleSheet(themed("QLabel#preview { background:white; border:1px solid #3F4947; border-radius:4px; padding:8px; }"));
     viewport()->setMouseTracking(true);
     connect(this, &Editor::previewReady, this, [this]
     {
@@ -747,7 +756,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
         {
             auto *divider = new QFrame;
             divider->setFixedWidth(1);
-            divider->setStyleSheet(themed("background:#303842;"));
+            divider->setStyleSheet(themed("background:#3F4947;"));
             barLayout->addWidget(divider);
         }
         auto *button = new QToolButton;
@@ -1338,9 +1347,9 @@ void Editor::paintEvent(QPaintEvent *event)
         QRectF badge(rect.left() + line.naturalTextRect().right() + 8, rect.top() + line.y() + 2,
                      fontMetrics().horizontalAdvance("⋯") + 10, line.height() - 4);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(themeColor("#29333B"));
+        painter.setBrush(themeColor("#324B48"));
         painter.drawRoundedRect(badge, 3, 3);
-        painter.setPen(themeColor("#ADB7C4"));
+        painter.setPen(themeColor("#BEC9C6"));
         painter.drawText(badge, Qt::AlignCenter, "⋯");
     }
 }
@@ -1391,11 +1400,11 @@ void Editor::paintGutter()
         QRectF rect = layout->blockBoundingRect(block).translated(0, -scroll);
         if (rect.top() > m_gutter->height()) break;
         const bool here = block.blockNumber() == current;
-        if (here) painter.fillRect(QRectF(0, rect.top(), m_gutter->width(), rect.height()), themeColor("#1D2024")); // the current-line band runs through the gutter
+        if (here) painter.fillRect(QRectF(0, rect.top(), m_gutter->width(), rect.height()), themeColor("#161D1C")); // the current-line band runs through the gutter
         QFont number = font();
         number.setBold(here);
         painter.setFont(number);
-        painter.setPen(here ? themeColor("#B9C3CF") : themeColor("#8793A2"));
+        painter.setPen(here ? themeColor("#DDE4E2") : themeColor("#BEC9C6"));
         painter.drawText(QRectF(0, rect.top(), m_gutter->width() - 6, fontMetrics().lineSpacing()), Qt::AlignRight | Qt::AlignVCenter,
             QString::number(block.blockNumber() + 1));
         // Fold column, left of the number: › on folded lines, ⌄ (dim) on lines that start a fold.
@@ -1404,7 +1413,7 @@ void Editor::paintGutter()
         double size = 3.5, x = 10, y = rect.top() + fontMetrics().lineSpacing() / 2.0;
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(folded ? themeColor("#D2D7DE") : themeColor("#7C8794"), 1.3));
+        painter.setPen(QPen(folded ? themeColor("#DDE4E2") : themeColor("#899391"), 1.3));
         if (folded) painter.drawPolyline(QPolygonF({QPointF(x - size / 2, y - size), QPointF(x + size / 2, y), QPointF(x - size / 2, y + size)}));
         else painter.drawPolyline(QPolygonF({QPointF(x - size, y - size / 2), QPointF(x, y + size / 2), QPointF(x + size, y - size / 2)}));
         painter.restore();
@@ -1432,7 +1441,7 @@ void Editor::updateHighlights()
 {
     QList<QTextEdit::ExtraSelection> selections;
     QTextEdit::ExtraSelection line;
-    line.format.setBackground(themeColor("#1D2024"));
+    line.format.setBackground(themeColor("#161D1C"));
     line.format.setProperty(QTextFormat::FullWidthSelection, true);
     line.cursor = textCursor();
     line.cursor.clearSelection();
@@ -1458,7 +1467,7 @@ void Editor::updateHighlights()
         QTextBlock block = mark.cursor.block();
         QTextEdit::ExtraSelection squiggle;
         squiggle.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
-        squiggle.format.setUnderlineColor(mark.error ? themeColor("#F14C4C") : themeColor("#CCA700"));
+        squiggle.format.setUnderlineColor(mark.error ? themeColor("#FFB4AB") : themeColor("#CCA700"));
         squiggle.cursor = QTextCursor(block);
         // From the first non-blank character to the end of the line, as VS Code underlines.
         int indent = 0;

@@ -396,10 +396,10 @@ void PdfView::trimCache()
 void PdfView::paintEvent(QPaintEvent *)
 {
     QPainter painter(viewport());
-    painter.fillRect(viewport()->rect(), m_presenting ? QColor(Qt::black) : themeColor("#16181B"));
+    painter.fillRect(viewport()->rect(), m_presenting ? QColor(Qt::black) : themeColor("#0E1514"));
     if (m_pages.isEmpty())
     {
-        painter.setPen(themeColor("#8793A2"));
+        painter.setPen(themeColor("#BEC9C6"));
         painter.drawText(viewport()->rect().adjusted(24, 24, -24, -24), Qt::AlignCenter | Qt::TextWordWrap,
             !m_error.isEmpty() ? m_error : m_path.isEmpty() ? "The PDF appears here after building.\nF5 to build · F7 to jump to the PDF" : "Opening PDF…");
         return;
@@ -487,12 +487,12 @@ void PdfView::paintEvent(QPaintEvent *)
                 match - m_matches.cbegin() == m_match ? QColor(255, 140, 0, 150) : QColor(255, 210, 0, 90));
         if (!m_presenting && number == m_syncPage && m_syncOpacity > 0)
         {
-            QColor band = themeColor("#7DA6A0");
+            QColor band = themeColor("#81D5CC");
             band.setAlphaF(float(0.45 * m_syncOpacity));
             painter.fillRect(syncMarkRect(onScreen), band);
         }
         painter.restore();
-        painter.setPen(themeColor("#22272E"));
+        painter.setPen(themeColor("#3F4947"));
         painter.drawRect(onScreen);
     }
     // Slides: render the next and previous page ahead when they fit the cache alongside the current slide.

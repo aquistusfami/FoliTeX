@@ -50,7 +50,7 @@ public:
             const bool hit = next < m_query->size() && ch.toLower() == (*m_query)[next].toLower();
             if (hit) ++next;
             painter->setFont(hit ? bold : option.font);
-            painter->setPen(hit ? themeColor("#DCDCAA") : normal);
+            painter->setPen(hit ? themeColor("#81D5CC") : normal);
             painter->drawText(QRect(x, room.top(), 40, room.height()), Qt::AlignLeft | Qt::AlignVCenter, QString(ch));
             x += QFontMetrics(hit ? bold : option.font).horizontalAdvance(ch);
         }
