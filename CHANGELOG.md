@@ -12,6 +12,8 @@
 - Build → Sync PDF after Build: forward SyncTeX to the cursor after each successful build
   (remembered between sessions).
 - Build → Clean auxiliary files: `latexmk -c` in `.folitex-build/`, keeping the PDF.
+- View → Selection toolbar: turns off the formatting bar shown above a mouse selection
+  (on by default, remembered between sessions).
 
 ### Changed
 - Forward SyncTeX places the target a third down the PDF view, scrolls horizontally when
@@ -23,6 +25,10 @@
 - The status bar shows the build's elapsed time; after a failed build that left the old PDF,
   the PDF bar says "last good build". Error/warning counters are visible from the start.
 - Problems list shows the line in its own column; icons follow the light theme.
+- Buttons show a focus border when reached with Tab; push buttons no longer take focus on
+  click, so clicking Build leaves the cursor in the editor.
+- Icon-only buttons (explorer actions, panel controls, tab close, problem counters) have
+  accessible names.
 - Selection bar: Emphasis and Typewriter buttons read *e* and a monospace T.
 - Chevrons are readable in the light theme.
 - The window's minimum width is 640 px; the Problems filter hides when the panel is too narrow.

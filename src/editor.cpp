@@ -1545,7 +1545,7 @@ void Editor::mouseReleaseEvent(QMouseEvent *event)
 void Editor::showSelectionBar()
 {
     auto cursor = textCursor();
-    if (!cursor.hasSelection()) { m_selectionBar->hide(); return; }
+    if (!selectionBarEnabled || !cursor.hasSelection()) { m_selectionBar->hide(); return; }
     QTextCursor start(document());
     start.setPosition(cursor.selectionStart());
     const QRect line = cursorRect(start);

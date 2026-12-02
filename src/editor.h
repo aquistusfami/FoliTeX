@@ -81,6 +81,7 @@ public:
     static QString closingFor(const QString &textBefore);
     static QList<OutlineEntry> outline(const QString &text);
     void setWordWrap(bool on);
+    static inline bool selectionBarEnabled = true; // View > Selection toolbar, shared by all editors
     // Build problems shown as squiggles with a tooltip: (1-based line, is error, message).
     void setProblems(const QList<std::tuple<int, bool, QString>> &problems);
     int markLine(int buildLine) const; // current 1-based line of a mark recorded at buildLine, or -1

@@ -96,6 +96,8 @@ public:
     void setBuildOnSave(bool on) { m_buildOnSaveAction->setChecked(on); }
     bool syncAfterBuild() const { return m_syncAfterBuildAction->isChecked(); }
     void setSyncAfterBuild(bool on) { m_syncAfterBuildAction->setChecked(on); }
+    bool selectionBar() const { return m_selectionBarAction->isChecked(); }
+    void setSelectionBar(bool on);
     void addRecent(const QString &path);
     QFont editorFont() const { return m_editorFont; }
     void setEditorFont(const QFont &font);
@@ -166,6 +168,7 @@ private:
     QString m_lastRoot; // root of the last build; what saving a .bib or .sty rebuilds
     QAction *m_buildOnSaveAction;
     QAction *m_syncAfterBuildAction;
+    QAction *m_selectionBarAction;
     bool m_pendingSyncAfterBuild = false;
     PdfView *m_pdf;
     QWidget *m_pdfPane;

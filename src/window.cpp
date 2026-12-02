@@ -432,6 +432,8 @@ static void styleProblemCounters(QToolButton *errorCount, QToolButton *warningCo
     errorCount->setStyleSheet(style);
     warningCount->setStyleSheet(style);
     errorCount->setToolTip(built ? "Errors · F8" : "Build to check for problems");
+    errorCount->setAccessibleName("Errors");
+    warningCount->setAccessibleName("Warnings");
     warningCount->setToolTip(built ? "Warnings" : "Build to check for problems");
 }
 
@@ -763,6 +765,9 @@ Window::Window() : m_runner(this)
     menu->addSeparator();
     m_wrapAction = add("Word wrap", QKeySequence("Alt+Z"), [this](bool on) { setWordWrap(on); });
     m_wrapAction->setCheckable(true);
+    m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
+    m_selectionBarAction->setCheckable(true);
+    m_selectionBarAction->setChecked(Editor::selectionBarEnabled);
     // Like VS Code's menuBarVisibility "toggle": hidden, a lone Alt shows it until used.
     m_menuBarAction = add("Menu bar", QKeySequence(), [this](bool on) { setMenuBarShown(on); });
     m_menuBarAction->setCheckable(true);
@@ -1227,6 +1232,7 @@ Window::Window() : m_runner(this)
         button->setIcon(QIcon(svgPixmap(svg, "#ADB7C4", 16)));
         button->setIconSize(QSize(16, 16));
         button->setToolTip(tip);
+        button->setAccessibleName(tip.section(" · ", 0, 0));
         button->setAutoRaise(true);
         connect(button, &QToolButton::clicked, this, handler);
         rootRow->addWidget(button);
@@ -1407,6 +1413,7 @@ Window::Window() : m_runner(this)
         button->setObjectName("panelAction");
         button->setIcon(QIcon(svgPixmap(svg, "#ADB7C4", 16)));
         button->setToolTip(tip);
+        button->setAccessibleName(tip.section(" · ", 0, 0));
         panelLayout->addWidget(button);
         return button;
     };
@@ -1602,6 +1609,12 @@ static QString lineEndingOf(const QByteArray &bytes)
 static QByteArray sourceHash(const QByteArray &bytes)
 {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+}
+
+void Window::setSelectionBar(bool on)
+{
+    m_selectionBarAction->setChecked(on);
+    Editor::selectionBarEnabled = on;
 }
 
 void Window::setWordWrap(bool on)
@@ -1985,7 +1998,7 @@ void Window::showPalette(bool files)
             ++count;
         }
     }
-    m_palette->open("Open a file or jump to a section…", "Files and outline  ·  Ctrl+Shift+P for commands", items);
+    m_palette->open("Open a file or jump to a section…", "Files and outline  ·  Ctrl+K for commands", items);
 }
 
 void Window::updatePosition()
@@ -2025,6 +2038,7 @@ Editor *Window::newDocument(const QString &text)
     close->setIconSize(QSize(12, 12));
     close->setAutoRaise(true);
     close->setToolTip("Close · Ctrl+W");
+    close->setAccessibleName("Close tab");
     connect(close, &QToolButton::clicked, this, [this, editor] { closeTab(m_tabs->indexOf(editor)); });
     auto *icon = new QLabel;
     icon->setAttribute(Qt::WA_TransparentForMouseEvents); // clicks select the tab
@@ -2976,6 +2990,7 @@ void Window::toggleMaximizePanel()
         {
             m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>)", "#ADB7C4", 16)));
             m_panelMaximize->setToolTip("Restore panel");
+            m_panelMaximize->setAccessibleName("Restore panel");
         }
     }
     else
@@ -2995,6 +3010,7 @@ void Window::toggleMaximizePanel()
         {
             m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>)", "#ADB7C4", 16)));
             m_panelMaximize->setToolTip("Maximize panel");
+            m_panelMaximize->setAccessibleName("Maximize panel");
         }
     }
 }

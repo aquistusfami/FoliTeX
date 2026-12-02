@@ -2021,6 +2021,13 @@ void Tests::selectionBarAndFocusMode()
     QTest::mouseRelease(editor.viewport(), Qt::LeftButton);
     QTest::keyClick(&editor, Qt::Key_Right);
     QVERIFY(!bar->isVisible());
+    // View > Selection toolbar off: a mouse selection shows nothing.
+    Editor::selectionBarEnabled = false;
+    cursor.select(QTextCursor::WordUnderCursor);
+    editor.setTextCursor(cursor);
+    QTest::mouseRelease(editor.viewport(), Qt::LeftButton);
+    QVERIFY(!bar->isVisible());
+    Editor::selectionBarEnabled = true;
 
     Window window;
     window.show();

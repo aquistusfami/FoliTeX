@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QStyleFactory>
 #include <QProxyStyle>
+#include <QPushButton>
 #include <QPalette>
 #include <QIcon>
 #include <QSettings>
@@ -35,6 +36,14 @@ int main(int argc, char **argv)
         {
             return hint == SH_UnderlineShortcut ? 0 : QProxyStyle::styleHint(hint, option, widget, data);
         }
+        // Push buttons take focus from Tab only, like tool buttons: a click (Build) leaves focus
+        // where it was, so the focus ring below means "the keyboard is here".
+        void polish(QWidget *widget) override
+        {
+            QProxyStyle::polish(widget);
+            if (qobject_cast<QPushButton *>(widget)) widget->setFocusPolicy(Qt::TabFocus);
+        }
+        using QProxyStyle::polish;
     };
     app.setStyle(new Style(QStyleFactory::create("Fusion")));
     setLightTheme(QSettings().value("theme").toString() == "light");
@@ -59,6 +68,8 @@ int main(int argc, char **argv)
         QToolButton, QPushButton { border:0; border-radius:4px; padding:4px 8px; background:transparent; }
         QPushButton:hover, QToolButton:hover { background:#20252B; }
         QPushButton:pressed, QToolButton:pressed { background:#29333B; }
+        QPushButton:focus, QToolButton:focus, QPushButton#editorAction:focus { border:1px solid #6F9692; }
+        QPushButton#primary:focus { border-color:#E0E5EC; }
         QPushButton#primary { background:#4F6F6B; color:#E0E5EC; padding:4px 12px; }
         QPushButton#primary:hover { background:#5C807B; }
         QComboBox, QSpinBox, QLineEdit { background:#1C2025; border:1px solid #303842; border-radius:4px; padding:3px 6px; }
@@ -193,6 +204,7 @@ int main(int argc, char **argv)
     window.setDarkPdf(QSettings().value("darkPdf", false).toBool());
     window.setBuildOnSave(QSettings().value("buildOnSave", false).toBool());
     window.setSyncAfterBuild(QSettings().value("syncAfterBuild", false).toBool());
+    window.setSelectionBar(QSettings().value("selectionBar", true).toBool());
     window.setRecentFiles(QSettings().value("recent").toStringList());
     if (QSettings().contains("editorFontChoice")) window.setEditorFont(QSettings().value("editorFontChoice").value<QFont>());
     window.setEngine(QSettings().value("engine").toString());
@@ -203,6 +215,7 @@ int main(int argc, char **argv)
         QSettings().setValue("menuBarShown", window.menuBarShown());
         QSettings().setValue("buildOnSave", window.buildOnSave());
         QSettings().setValue("syncAfterBuild", window.syncAfterBuild());
+        QSettings().setValue("selectionBar", window.selectionBar());
         QSettings().setValue("darkPdf", window.darkPdf());
         QSettings().setValue("recent", window.recentFiles());
         QSettings().setValue("session", window.session());
