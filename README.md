@@ -293,7 +293,7 @@ Install Homebrew and MacTeX. Build a local app bundle with the following command
 
 ```bash
 brew install cmake pkgconf qtbase qtsvg poppler-qt6 libarchive hunspell
-export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
+export PKG_CONFIG_PATH="$(brew --prefix poppler-qt6)/lib/pkgconfig:$(brew --prefix qtbase)/lib/pkgconfig:$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
 cmake --build build --parallel
 open build/folitex.app
