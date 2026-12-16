@@ -85,7 +85,6 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 3
-          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe gitPanel zotero projectNavigation overleafZip
           cmake --install build --prefix "$PWD/stage"
           ./stage/bin/folitex.exe -platform offscreen --quit-after 1000
       - name: Check Windows product metadata
@@ -105,6 +104,14 @@ jobs:
           name: windows-portable-unsigned
           path: portable/
           if-no-files-found: error
+      - name: Test with native Git for Windows
+        shell: msys2 {0}
+        run: |
+          # MSYS Git returns /c/... paths that native Qt applications cannot open.
+          export PATH="/c/Program Files/Git/cmd:$PATH"
+          git --version
+          trap 'cat windows-tests.txt' EXIT
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe -o windows-tests.txt,txt gitPanel zotero projectNavigation overleafZip liveEditing
       - name: Stage release executable
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         id: unsigned

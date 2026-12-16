@@ -513,7 +513,8 @@ QString themed(QString text)
         result += themeColor(match.captured()).name().toUpper();
         last = match.capturedEnd();
     }
-    return result + QStringView(text).mid(last);
+    result += QStringView(text).mid(last);
+    return result;
 }
 
 SmoothScroll::SmoothScroll(QAbstractScrollArea *area, int wheelStep, double touchpadFactor)
