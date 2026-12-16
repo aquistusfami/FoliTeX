@@ -439,14 +439,18 @@ static QPixmap svgPixmap(const char *svg, const char *color, int size)
     return pixmap;
 }
 
-static void styleProblemCounters(QToolButton *errorCount, QToolButton *warningCount, bool built)
+// Build state beside the counts: a red circle with the error count, a green tick after a clean build.
+static void styleProblemCounters(QToolButton *errorCount, QToolButton *warningCount, bool built, bool succeeded = false)
 {
     static const char *errorSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/></svg>)";
+    static const char *cleanSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="currentColor"/><path d="M5.2 8.2l1.9 1.9 3.8-4.2" fill="none" stroke="#0E1514" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
+    const bool clean = built && succeeded && errorCount->text() == "0";
     static const char *warningSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3.2m0 1.6v.1"/></svg>)";
     const QByteArray mutedHex = themeColor("#899391").name().toUtf8(); // outline: inactive until a build
     const QByteArray errHex = built ? themeColor("#FFB4AB").name().toUtf8() : mutedHex;
     const QByteArray warnHex = built ? themeColor("#CCA700").name().toUtf8() : mutedHex;
-    errorCount->setIcon(QIcon(svgPixmap(errorSvg, errHex.constData(), 14)));
+    const QByteArray okHex = themeColor("#3FB950").name().toUtf8();
+    errorCount->setIcon(QIcon(svgPixmap(clean ? cleanSvg : errorSvg, clean ? okHex.constData() : errHex.constData(), 14)));
     warningCount->setIcon(QIcon(svgPixmap(warningSvg, warnHex.constData(), 14)));
     const QString style = built ? QString() : themed("color:#899391;");
     errorCount->setStyleSheet(style);
@@ -481,51 +485,6 @@ static QIcon fileIcon(const QString &fileName)
 
 namespace
 {
-// Rounded panels (VS Code 1.145): paints the gap colour outside a rounded rectangle and a 1 px
-// border on top of a panel. Its mask keeps it to the corners and the edge, so the panel's own
-// square painting (editor viewport, PDF pages) stays untouched and clicks pass through.
-class RoundedCorners : public QWidget
-{
-public:
-    explicit RoundedCorners(QWidget *panel) : QWidget(panel)
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        panel->installEventFilter(this);
-        place();
-    }
-protected:
-    bool eventFilter(QObject *, QEvent *event) override
-    {
-        if (event->type() == QEvent::Resize) place();
-        else if (event->type() == QEvent::ChildAdded) raise(); // stay above widgets added later
-        return false;
-    }
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QPainterPath outside, inside;
-        outside.addRect(rect());
-        inside.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-        painter.fillPath(outside.subtracted(inside), themeColor("#1A2120"));
-        painter.setPen(themeColor("#3F4947"));
-        painter.drawPath(inside);
-    }
-private:
-    static constexpr int radius = 12; // M3 medium shape
-    void place()
-    {
-        QRect area = parentWidget()->rect();
-        setGeometry(area);
-        QRegion mask = QRegion(area) - QRegion(area.adjusted(1, 1, -1, -1));
-        for (QPoint corner : {area.topLeft(), QPoint(area.right() - radius, area.top()),
-                              QPoint(area.left(), area.bottom() - radius), QPoint(area.right() - radius, area.bottom() - radius)})
-            mask += QRect(corner, QSize(radius + 1, radius + 1));
-        setMask(mask);
-        raise();
-    }
-};
-
 // No folder icons, only chevrons, like VS Code's explorer.
 class FileIconProvider : public QAbstractFileIconProvider
 {
@@ -545,6 +504,8 @@ Window::Window() : m_runner(this)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     m_topBar = new QWidget;
+    m_topBar->setObjectName("topBar");
+    m_topBar->setAttribute(Qt::WA_StyledBackground);
     auto *bar = new QHBoxLayout(m_topBar);
     bar->setContentsMargins(8, 2, 8, 0);
     auto *menuBar = new QMenuBar;
@@ -901,6 +862,12 @@ Window::Window() : m_runner(this)
     {
         QMessageBox::about(this, "About FoliTeX", QString("FoliTeX %1\n\nA LaTeX and Typst editor with a built-in PDF viewer.\nBuilds use latexmk or typst.").arg(QApplication::applicationVersion()));
     });
+    auto *sideToggle = new QToolButton;
+    setGlyph(sideToggle, "M2.5 3.5h11v9h-11zM6 3.5v9");
+    sideToggle->setToolTip("Toggle side bar · Ctrl+Shift+O");
+    sideToggle->setAccessibleName("Toggle side bar");
+    connect(sideToggle, &QToolButton::clicked, this, [this] { showSide(m_outlineButton->isChecked() ? m_outline : m_files); });
+    bar->addWidget(sideToggle);
     bar->addWidget(menuBar);
     bar->addStretch();
     auto *focusButton = new QToolButton;
@@ -940,11 +907,12 @@ Window::Window() : m_runner(this)
             m_panel->show();
             if (m_panelCollapsed) setPanelCollapsed(false);
         });
-        statusBar()->addWidget(button);
         return button;
     };
     m_errorCount = counter();
     m_warningCount = counter();
+    bar->insertWidget(bar->count() - 1, m_errorCount); // build state sits in the top bar, left of Focus
+    bar->insertWidget(bar->count() - 1, m_warningCount);
     styleProblemCounters(m_errorCount, m_warningCount, false);
     statusBar()->addWidget(m_status, 1);
     m_position = new QLabel;
@@ -1295,7 +1263,7 @@ Window::Window() : m_runner(this)
     m_files->addActions({rename, remove});
     m_files->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_files, &QWidget::customContextMenuRequested, this, &Window::explorerMenu);
-    // Side bar: VS Code proportions (48 px activity bar, 35 px uppercase title, 22 px rows).
+    // Side bar: a segmented Files | Outline header over 22 px rows.
     m_noFolder = new QWidget;
     auto *noFolderLayout = new QVBoxLayout(m_noFolder);
     noFolderLayout->setContentsMargins(20, 12, 20, 12);
@@ -1377,48 +1345,40 @@ Window::Window() : m_runner(this)
     filesLayout->addStretch(); // keeps the root row at the top while the tree is collapsed
     m_sideStack->addWidget(filesPage);
     m_sideStack->addWidget(m_outline);
-    m_sideTitle = new QLabel;
-    m_sideTitle->setObjectName("sideTitle");
+    // Files | Outline as a segmented control at the top of the side bar (no activity bar).
+    auto *sideHeader = new QWidget;
+    sideHeader->setObjectName("sideHeader");
+    auto *headerLayout = new QHBoxLayout(sideHeader);
+    headerLayout->setContentsMargins(10, 6, 10, 6);
+    auto *segments = new QWidget;
+    segments->setObjectName("segments");
+    segments->setAttribute(Qt::WA_StyledBackground);
+    auto *segmentLayout = new QHBoxLayout(segments);
+    segmentLayout->setContentsMargins(2, 2, 2, 2);
+    segmentLayout->setSpacing(2);
+    headerLayout->addWidget(segments);
     m_side = new QWidget;
     m_side->setObjectName("side");
     auto *sideLayout = new QVBoxLayout(m_side);
     sideLayout->setContentsMargins(0, 0, 0, 0);
     sideLayout->setSpacing(0);
-    sideLayout->addWidget(m_sideTitle);
+    sideLayout->addWidget(sideHeader);
     sideLayout->addWidget(m_sideStack);
     m_side->hide();
-    auto icon = [](const char *svg)
-    {
-        QIcon result;
-        for (auto [color, state] : {std::pair{"#BEC9C6", QIcon::Off}, std::pair{"#DDE4E2", QIcon::On}})
-            result.addPixmap(svgPixmap(svg, color, 24), QIcon::Normal, state);
-        return result;
-    };
-    auto *activity = new QWidget;
-    activity->setObjectName("activity");
-    activity->setFixedWidth(48);
-    auto *activityLayout = new QVBoxLayout(activity);
-    activityLayout->setContentsMargins(0, 0, 0, 0);
-    activityLayout->setSpacing(0);
-    auto activityButton = [&](const char *svg, const QString &tip, QWidget *page)
+    auto segment = [&](const QString &text, const QString &tip, QWidget *page)
     {
         auto *button = new QToolButton;
-        button->setObjectName("activityButton");
-        button->setAccessibleName(tip.section(" · ", 0, 0));
-        button->setIcon(icon(svg));
-        button->setIconSize(QSize(24, 24));
-        button->setFixedSize(48, 48);
-        button->setCheckable(true);
+        button->setObjectName("sideSegment");
+        button->setText(text);
         button->setToolTip(tip);
-        connect(button, &QToolButton::clicked, this, [this, page] { showSide(page); });
-        activityLayout->addWidget(button);
+        button->setCheckable(true);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(button, &QToolButton::clicked, this, [this, page] { showSide(page, false); });
+        segmentLayout->addWidget(button);
         return button;
     };
-    m_filesButton = activityButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.5 3H6.5a1.5 1.5 0 0 0-1.5 1.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8.5z"/><path d="M13.5 3v5.5H19"/></svg>)",
-        "Explorer · Ctrl+Shift+O", m_files);
-    m_outlineButton = activityButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 5.5h16M8 12h12M8 18.5h12M4.5 12h.01M4.5 18.5h.01"/></svg>)",
-        "Outline", m_outline);
-    activityLayout->addStretch();
+    m_filesButton = segment("Files", "Explorer · Ctrl+Shift+O toggles the side bar", m_files);
+    m_outlineButton = segment("Outline", "Outline", m_outline);
     connect(m_outline, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item)
     {
         const QString path = item->data(0, Qt::UserRole + 2).toString();
@@ -1616,14 +1576,12 @@ Window::Window() : m_runner(this)
     m_horizontal->setStretchFactor(1, 1);
     m_horizontal->setStretchFactor(2, 1);
     m_horizontal->setChildrenCollapsible(false);
-    for (auto *splitter : {m_horizontal, m_vertical}) splitter->setHandleWidth(6);
-    for (QWidget *panel : std::initializer_list<QWidget *>{m_side, m_tabs, m_panel, m_pdfPane}) new RoundedCorners(panel);
+    for (auto *splitter : {m_horizontal, m_vertical}) splitter->setHandleWidth(1); // hairlines between flush panes
     auto *row = m_row = new QHBoxLayout;
     row->setSpacing(0);
-    row->addWidget(activity);
-    row->setContentsMargins(0, 6, 6, 6);
+    row->setContentsMargins(0, 0, 0, 0);
     row->addWidget(m_horizontal);
-    layout->addLayout(row);
+    layout->addLayout(row, 1); // the top bar keeps its height; panes take the rest
     setCentralWidget(central);
     qApp->installEventFilter(this); // last: eventFilter uses the widgets built above
     connect(&m_runner, &BuildRunner::output, this, [this](const QString &text)
@@ -1667,7 +1625,7 @@ Window::Window() : m_runner(this)
         else if (!pdf.isEmpty() && log.open(QIODevice::ReadOnly))
             problems = BuildRunner::parseLog(QString::fromUtf8(log.readAll()), directory);
         setProblems(problems, directory, success);
-        styleProblemCounters(m_errorCount, m_warningCount, true);
+        styleProblemCounters(m_errorCount, m_warningCount, true, success);
         int errors = int(std::count_if(problems.cbegin(), problems.cend(), [](const Problem &p) { return p.error; }));
         int warnings = int(problems.size()) - errors;
         m_status->setStyleSheet(success ? QString() : themed("color:#FFB4AB;"));
@@ -2069,14 +2027,13 @@ void Window::openWorkspace(const QString &directory)
     if (auto *editor = currentEditor()) setTabTitle(editor);
 }
 
-// Like VS Code's activity bar: clicking the active view's button closes the side bar.
+// The side bar toggle (Ctrl+Shift+O) closes the side bar when its view is already showing; the segments only switch views.
 void Window::showSide(QWidget *page, bool toggle)
 {
     QWidget *shown = page != m_files ? page : m_workspace.isEmpty() ? m_noFolder : m_files->parentWidget();
     bool close = toggle && m_side->isVisible() && m_sideStack->currentWidget() == shown;
     m_side->setVisible(!close);
     m_sideStack->setCurrentWidget(shown);
-    m_sideTitle->setText(page == m_outline ? "Outline" : "Explorer");
     m_filesButton->setChecked(!close && page == m_files);
     m_outlineButton->setChecked(!close && page == m_outline);
     if (!close && page == m_outline) refreshOutline();
@@ -2089,7 +2046,7 @@ void Window::toggleZen()
         for (auto &widget : m_zenHidden) if (widget) widget->show();
         m_zenHidden.clear();
         m_zenHint->hide();
-        m_row->setContentsMargins(0, 6, 6, 6);
+        m_row->setContentsMargins(0, 0, 0, 0);
         return;
     }
     if (!m_zenHint)
@@ -2098,7 +2055,7 @@ void Window::toggleZen()
         m_zenHint->setStyleSheet(themed("color:#BEC9C6; font-size:11px;"));
         m_zenHint->adjustSize();
     }
-    for (QWidget *widget : {findChild<QWidget *>("activity"), m_side, m_pdfPane, static_cast<QWidget *>(m_panel), m_topBar, static_cast<QWidget *>(statusBar())})
+    for (QWidget *widget : {m_side, m_pdfPane, static_cast<QWidget *>(m_panel), m_topBar, static_cast<QWidget *>(statusBar())})
         if (widget && widget->isVisible()) { m_zenHidden << widget; widget->hide(); }
     if (!m_zenHidden.isEmpty())
     {
@@ -2244,8 +2201,8 @@ void Window::placeWelcome()
 // Focus mode: the editor as a centred column of readable width, not a full-width sheet.
 void Window::placeZen()
 {
-    int side = std::max(6, (width() - 1000) / 2);
-    m_row->setContentsMargins(side, 6, side, 6);
+    int side = std::max(0, (width() - 1000) / 2);
+    m_row->setContentsMargins(side, 0, side, 0);
 }
 
 void Window::noteLocation()

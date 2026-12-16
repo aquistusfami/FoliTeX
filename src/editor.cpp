@@ -447,33 +447,62 @@ static bool &lightFlag()
 void setLightTheme(bool on) { lightFlag() = on; }
 bool lightTheme() { return lightFlag(); }
 
-// Dark -> light. UI roles are Material 3 (tonal spot, seed 4F6F6B, material-color-utilities);
-// the rest are syntax and file-type colours (the last two read on both themes).
-static const QHash<QString, QString> &lightColors()
+// Colour tokens. Call sites name a role by a fixed hex key (mostly the historical Material 3 teal
+// dark values); this table resolves it for each theme. Palette after Inkdrop's clean look: cool
+// grey side bar, white editor, slate-blue selection, one blue accent, soft syntax hues.
+struct Ink { const char *dark, *light; };
+static const QHash<QString, Ink> &inkColors()
 {
-    static const QHash<QString, QString> colors = {
-        {"#003733", "#FFFFFF"}, {"#00504B", "#006A63"}, {"#0E1514", "#F4FBF9"}, {"#161D1C", "#EFF5F3"},
-        {"#1A2120", "#E9EFED"}, {"#1F2624", "#E2E9E7"}, {"#252B2A", "#E3EAE7"}, {"#324B48", "#CCE8E4"},
-        {"#3C625E", "#B7D7D4"}, {"#3F4947", "#BEC9C6"}, {"#5D6462", "#A0A7A5"}, {"#77C8C0", "#14766F"},
-        {"#81D5CC", "#006A63"}, {"#899391", "#6F7977"}, {"#BEC9C6", "#3F4947"}, {"#CCE8E4", "#324B48"},
-        {"#DDE4E2", "#161D1C"}, {"#FFB4AB", "#BA1A1A"}, {"#7FA8C9", "#2F5F8A"}, {"#79BFD6", "#1C6E8C"},
-        {"#B294BB", "#7A4E8C"}, {"#A074C4", "#8250DF"}, {"#CCA700", "#9A6700"}, {"#C8B466", "#7A6420"},
-        {"#8DC149", "#4D8C1A"}, {"#CBCB41", "#8A8A00"}, {"#7DC4B4", "#1F7A70"}, {"#DCDCAA", "#795E26"},
-        {"#C9A28A", "#9A4A2E"}, {"#A8C98A", "#3D7A2E"}, {"#CDB483", "#9A6700"}, {"#6F9080", "#4A7460"},
-        {"#B084B0", "#8A5A8A"}, {"#6B9DB8", "#3E6C8A"}, {"#555555", "#555555"}, {"#CC3E44", "#CC3E44"}};
+    static const QHash<QString, Ink> colors = {
+        // UI roles
+        {"#0E1514", {"#1E2127", "#FFFFFF"}}, // base: editor, PDF bar, panels
+        {"#161D1C", {"#252830", "#F5F6F8"}}, // surface: inputs, current line, PDF backdrop
+        {"#121A19", {"#18191E", "#E8EAEE"}}, // side bar
+        {"#1A2120", {"#1A1C21", "#F5F6F8"}}, // window, top bar, status bar
+        {"#1F2624", {"#2C3038", "#E6E9ED"}}, // hover, selected tab
+        {"#252B2A", {"#2A2D34", "#FFFFFF"}}, // menus, popups
+        {"#324B48", {"#34405A", "#D3DCE7"}}, // selected item
+        {"#CCE8E4", {"#E8EBF0", "#1F2328"}}, // text on a selected item
+        {"#3C625E", {"#2F4A78", "#CFE0FB"}}, // text selection
+        {"#3F4947", {"#30343C", "#DFE2E6"}}, // hairlines
+        {"#5D6462", {"#4A4F58", "#C2C6CC"}}, // disabled glyphs
+        {"#899391", {"#6B717B", "#A3A8B0"}}, // outlines, muted glyphs
+        {"#BEC9C6", {"#9198A3", "#6F757E"}}, // secondary text
+        {"#DDE4E2", {"#D9DCE1", "#24282E"}}, // primary text
+        {"#81D5CC", {"#6E9BF5", "#3D7AED"}}, // accent: primary action, focus ring, SyncTeX band
+        {"#77C8C0", {"#86ACF7", "#2F68D6"}}, // accent hover
+        {"#003733", {"#0F1B33", "#FFFFFF"}}, // text on the accent
+        {"#00504B", {"#6E9BF5", "#3D7AED"}}, // checked box
+        {"#FFB4AB", {"#F2777A", "#E5484D"}}, // error
+        {"#CCA700", {"#E8B84A", "#D39A00"}}, // warning
+        {"#3FB950", {"#46C25E", "#2EA043"}}, // clean build
+        {"#555555", {"#555555", "#555555"}},
+        // Syntax: soft hues on white, like Inkdrop's Markdown editor
+        {"#7FA8C9", {"#7AA2F7", "#3366CC"}}, // command
+        {"#B294BB", {"#B392F0", "#8250DF"}}, // \begin, \end
+        {"#DCDCAA", {"#F07AA5", "#CF2F6B"}}, // heading argument (bold)
+        {"#7DC4B4", {"#B392F0", "#8250DF"}}, // environment name
+        {"#C9A28A", {"#E0A15E", "#B35900"}}, // label and citation keys
+        {"#A8C98A", {"#7CCB98", "#1F7A4D"}}, // math
+        {"#79BFD6", {"#5CC3D1", "#0F7A8A"}}, // math command
+        {"#CDB483", {"#8A919C", "#8A8F98"}}, // & ~
+        {"#6F9080", {"#6E7681", "#9AA0A8"}}, // comment (italic)
+        {"#C8B466", {"#8A919C", "#8A8F98"}}, {"#B084B0", {"#8A919C", "#8A8F98"}}, {"#6B9DB8", {"#8A919C", "#8A8F98"}}, // braces
+        // File types: one quiet grey, like Inkdrop's line icons
+        {"#8DC149", {"#9198A3", "#6F757E"}}, {"#CBCB41", {"#9198A3", "#6F757E"}}, {"#A074C4", {"#9198A3", "#6F757E"}},
+        {"#CC3E44", {"#9198A3", "#6F757E"}}};
     return colors;
 }
 
-QColor themeColor(const QString &dark)
+QColor themeColor(const QString &token)
 {
-    return QColor(lightFlag() ? lightColors().value(dark.toUpper(), dark) : dark);
+    const auto it = inkColors().constFind(token.toUpper());
+    return QColor(it == inkColors().cend() ? token : QString(lightFlag() ? it->light : it->dark));
 }
 
 QString themed(QString text)
 {
-    if (!lightFlag()) return text;
-    // One pass: M3 light and dark tones mirror each other (#3F4947 <-> #BEC9C6), so replacing
-    // colour by colour would turn some back.
+    // One pass, so a colour is resolved exactly once even if its result is also a token.
     static const QRegularExpression hex("#[0-9A-Fa-f]{6}");
     QString result;
     qsizetype last = 0;
@@ -481,7 +510,7 @@ QString themed(QString text)
     {
         const auto match = it.next();
         result += QStringView(text).mid(last, match.capturedStart() - last);
-        result += lightColors().value(match.captured().toUpper(), match.captured());
+        result += themeColor(match.captured()).name().toUpper();
         last = match.capturedEnd();
     }
     return result + QStringView(text).mid(last);
@@ -611,7 +640,7 @@ const Formats &formats()
 {
     static const Formats formats = []
     {
-        // LaTeX Workshop roles in muted hues that sit with the teal chrome; themeColor() maps them for the light theme.
+        // LaTeX Workshop roles; themeColor() resolves them to soft hues for each theme.
         Formats f;
         auto color = [](QTextCharFormat &format, const char *hex) { format.setForeground(themeColor(hex)); };
         color(f.command, "#7FA8C9");
@@ -1487,7 +1516,7 @@ void Editor::paintEvent(QPaintEvent *event)
         QRectF badge(rect.left() + line.naturalTextRect().right() + 8, rect.top() + line.y() + 2,
                      fontMetrics().horizontalAdvance("⋯") + 10, line.height() - 4);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(themeColor("#324B48"));
+        painter.setBrush(themeColor("#1F2624"));
         painter.drawRoundedRect(badge, 3, 3);
         painter.setPen(themeColor("#BEC9C6"));
         painter.drawText(badge, Qt::AlignCenter, "⋯");

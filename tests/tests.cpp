@@ -1670,28 +1670,28 @@ void Tests::syntaxColors()
             if (column >= range.start && column < range.start + range.length) return range.format.fontWeight() == QFont::Bold;
         return false;
     };
-    QCOMPARE(color(1, 1), "#B294BB");   // \begin
-    QCOMPARE(color(1, 8), "#7DC4B4");   // align
-    QCOMPARE(color(1, 6), "#C8B466");   // { at depth 0
-    QCOMPARE(color(2, 2), "#A8C98A");   // math continues on the next line
-    QCOMPARE(color(2, 4), "#CDB483");   // &
+    QCOMPARE(color(1, 1), themeColor("#B294BB").name().toUpper());   // \begin
+    QCOMPARE(color(1, 8), themeColor("#7DC4B4").name().toUpper());   // align
+    QCOMPARE(color(1, 6), themeColor("#C8B466").name().toUpper());   // { at depth 0
+    QCOMPARE(color(2, 2), themeColor("#A8C98A").name().toUpper());   // math continues on the next line
+    QCOMPARE(color(2, 4), themeColor("#CDB483").name().toUpper());   // &
     QCOMPARE(color(2, 13), "plain");    // \text{if} is text inside math
-    QCOMPARE(color(2, 19), "#6F9080");  // comment
-    QCOMPARE(color(3, 6), "#7DC4B4");   // \end{align} ends math
-    QCOMPARE(color(4, 2), "#DCDCAA");   // \section: bold, heading colour
+    QCOMPARE(color(2, 19), themeColor("#6F9080").name().toUpper());  // comment
+    QCOMPARE(color(3, 6), themeColor("#7DC4B4").name().toUpper());   // \end{align} ends math
+    QCOMPARE(color(4, 2), themeColor("#DCDCAA").name().toUpper());   // \section: bold, heading colour
     QVERIFY(bold(4, 2) && !bold(4, 10));
     QCOMPARE(color(4, 10), "plain");    // heading text stays plain
     QCOMPARE(color(4, 22), "plain");    // label key stays plain
-    QCOMPARE(color(4, 28), "#A8C98A");  // $x$
-    QCOMPARE(color(4, 31), "#7FA8C9");  // \$ is an escape, not math
+    QCOMPARE(color(4, 28), themeColor("#A8C98A").name().toUpper());  // $x$
+    QCOMPARE(color(4, 31), themeColor("#7FA8C9").name().toUpper());  // \$ is an escape, not math
     QCOMPARE(color(6, 1), "plain");     // verbatim stays raw: no command, math or comment
     QCOMPARE(color(6, 9), "plain");
-    QCOMPARE(color(7, 6), "#7DC4B4");   // \end{verbatim} itself
+    QCOMPARE(color(7, 6), themeColor("#7DC4B4").name().toUpper());   // \end{verbatim} itself
     QCOMPARE(color(7, 43), "plain");    // the file after [width=1cm]
     editor.setPlainText("text \\"); // a backslash being typed at the end of a line once hung the scan
     QCOMPARE(color(1, 5), "plain");    // A stray { colours only its paragraph: the blank line resets the depth.
     editor.setPlainText("{ open\n\n{x}");
-    QCOMPARE(color(3, 0), "#C8B466");
+    QCOMPARE(color(3, 0), themeColor("#C8B466").name().toUpper());
     QCOMPARE(editor.document()->findBlockByNumber(2).userState() & 0xFF, 0);
     // The hover popup is a window of its own; it hides with its tab.
     QStackedWidget tabs;
@@ -1919,21 +1919,22 @@ void Tests::fontThemeAndTemplates()
     QVERIFY(editor->textCursor().block().text().startsWith("\\title{"));
     for (const auto &[name, text] : templates)
         QVERIFY2(text.contains("\\begin{document}") && text.endsWith("\\end{document}\n"), qPrintable(name));
-    // The light theme maps the dark palette; the dark one leaves colours alone.
-    QCOMPARE(themeColor("#0E1514"), QColor("#0E1514"));
+    // Tokens resolve per theme; colours that are not tokens pass through.
+    QCOMPARE(themeColor("#0E1514"), QColor("#1E2127"));
+    QCOMPARE(themeColor("#123456"), QColor("#123456"));
     setLightTheme(true);
     auto reset = qScopeGuard([] { setLightTheme(false); });
-    QCOMPARE(themeColor("#0e1514"), QColor("#F4FBF9"));
-    QCOMPARE(themed("a { background:#0E1514; color:#dde4e2; }"), "a { background:#F4FBF9; color:#161D1C; }");
-    // M3 tones mirror (outlineVariant <-> onSurfaceVariant): each colour is mapped once, not back again.
-    QCOMPARE(themed("#3F4947 #BEC9C6"), "#BEC9C6 #3F4947");
-    // Every colour in the sources is a key (or a light value) of the light map: an unmapped
-    // background stays dark under text that turned dark, as the command palette once did.
+    QCOMPARE(themeColor("#0e1514"), QColor("#FFFFFF"));
+    QCOMPARE(themed("a { background:#0E1514; color:#dde4e2; }"), "a { background:#FFFFFF; color:#24282E; }");
+    // Each colour in the text is resolved exactly once.
+    QCOMPARE(themed("#324B48 #CCE8E4"), "#D3DCE7 #1F2328");
+    // Every colour in the sources is a token (or a resolved value): an unmapped background stays
+    // dark under text that turned dark, as the command palette once did.
     QSet<QString> known;
     QFile map(SOURCE_DIR "/src/editor.cpp");
     QVERIFY(map.open(QIODevice::ReadOnly));
-    auto pairs = QRegularExpression(R"rx(\{"(#[0-9A-F]{6})", "(#[0-9A-F]{6})"\})rx").globalMatch(QString::fromUtf8(map.readAll()));
-    while (pairs.hasNext()) { auto pair = pairs.next(); known << pair.captured(1) << pair.captured(2); }
+    auto rows = QRegularExpression(R"rx(\{"(#[0-9A-F]{6})", \{"(#[0-9A-F]{6})", "(#[0-9A-F]{6})"\}\})rx").globalMatch(QString::fromUtf8(map.readAll()));
+    while (rows.hasNext()) { auto row = rows.next(); known << row.captured(1) << row.captured(2) << row.captured(3); }
     QVERIFY(known.size() > 40);
     for (const QString &name : QDir(SOURCE_DIR "/src").entryList({"*.cpp"})) // SVG resources carry fixed colours and bypass the map
     {
@@ -1943,7 +1944,7 @@ void Tests::fontThemeAndTemplates()
         while (colours.hasNext())
         {
             const QString colour = colours.next().captured().toUpper();
-            QVERIFY2(known.contains(colour), qPrintable(name + " uses " + colour + ", which the light theme does not map"));
+            QVERIFY2(known.contains(colour), qPrintable(name + " uses " + colour + ", which is not a colour token"));
         }
     }
 }

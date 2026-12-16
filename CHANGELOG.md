@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-16
+
+Edit LaTeX projects across files, compile Typst alongside LaTeX and review changes before saving.
+
+![LaTeX source and PDF in FoliTeX](https://raw.githubusercontent.com/aquistusfami/FoliTeX/v0.10.0/docs/screenshot.png)
+
+### Downloads
+- **Windows x64** — Extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.10.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [build instructions](https://github.com/aquistusfami/FoliTeX/tree/v0.10.0#installing-on-linux-from-source).
+
+Install TeX Live with latexmk for LaTeX or the Typst CLI for Typst. Compilers are separate downloads.
+
+
 ### Added
 - Typst editing, heading outline, PDF builds and compiler diagnostics.
 - Experimental two-person live editing of a single tab over loopback or an SSH tunnel.
@@ -26,6 +40,11 @@
   (on by default, remembered between sessions).
 
 ### Changed
+- New look in both themes, after Inkdrop's clean style: cool grey side bar, white editor,
+  slate-blue selection, one blue accent (Build, focus, SyncTeX band) and soft syntax hues.
+  Panes sit flush, separated by hairlines; rows are taller. The build state (error count, or a
+  green tick after a clean build) moves to the top bar. A Files | Outline switch at the top of
+  the side bar and a side bar button in the top bar replace the activity bar.
 - Forward SyncTeX places the target a third down the PDF view, scrolls horizontally when
   zoomed in, marks the line with a band that fades out, and waits for a reloading PDF instead
   of being dropped. The page box and session restore keep their old placement.
@@ -39,9 +58,6 @@
   click, so clicking Build leaves the cursor in the editor.
 - Icon-only buttons (explorer actions, panel controls, tab close, problem counters) have
   accessible names.
-- Material 3 colours: UI roles generated (tonal spot) from the teal seed 4F6F6B for dark and
-  light, replacing the VS Code Dark/Light Modern workbench colours; syntax colours unchanged.
-  Build is a filled primary button; panels have 12 px corners, menus 8 px; titles use weight 500.
 - Selection bar: Emphasis and Typewriter buttons read *e* and a monospace T.
 - Chevrons are readable in the light theme.
 - The window's minimum width is 640 px; the Problems filter hides when the panel is too narrow.

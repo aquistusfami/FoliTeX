@@ -76,7 +76,7 @@ jobs:
           msystem: CLANG64
           update: true
           install: >-
-            git diffutils mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld
+            git diffutils mingw-w64-clang-x86_64-llvm mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld
             mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-pkgconf
             mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-svg
             mingw-w64-clang-x86_64-poppler-qt6 mingw-w64-clang-x86_64-libarchive mingw-w64-clang-x86_64-hunspell
@@ -97,6 +97,14 @@ jobs:
               ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$($info.ProductVersion)" -cne $env:GITHUB_REF_NAME)) {
             throw "Invalid Windows product metadata or mismatched tag"
           }
+      - name: Assemble and smoke-test portable Windows folder
+        shell: msys2 {0}
+        run: bash packaging/windows/portable.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-portable-unsigned
+          path: portable/
+          if-no-files-found: error
       - name: Stage release executable
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         id: unsigned

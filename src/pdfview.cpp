@@ -396,7 +396,7 @@ void PdfView::trimCache()
 void PdfView::paintEvent(QPaintEvent *)
 {
     QPainter painter(viewport());
-    painter.fillRect(viewport()->rect(), m_presenting ? QColor(Qt::black) : themeColor("#0E1514"));
+    painter.fillRect(viewport()->rect(), m_presenting ? QColor(Qt::black) : themeColor("#161D1C"));
     if (m_pages.isEmpty())
     {
         painter.setPen(themeColor("#BEC9C6"));
@@ -488,7 +488,7 @@ void PdfView::paintEvent(QPaintEvent *)
         if (!m_presenting && number == m_syncPage && m_syncOpacity > 0)
         {
             QColor band = themeColor("#81D5CC");
-            band.setAlphaF(float(0.45 * m_syncOpacity));
+            band.setAlphaF(float(0.3 * m_syncOpacity));
             painter.fillRect(syncMarkRect(onScreen), band);
         }
         painter.restore();

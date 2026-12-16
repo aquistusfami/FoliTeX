@@ -2,12 +2,25 @@
 
 [![CI](https://github.com/aquistusfami/FoliTeX/actions/workflows/ci.yml/badge.svg)](https://github.com/aquistusfami/FoliTeX/actions/workflows/ci.yml)
 
-A lean, native LaTeX and Typst editor with a built-in PDF viewer, written in C++20 with
-Qt 6 Widgets and Poppler. It aims to start fast, stay light on memory, render PDFs
-sharply at any display scale and scroll smoothly — while covering the everyday
-LaTeX workflow: edit, build, preview, jump between source and PDF.
+FoliTeX is a native **LaTeX and Typst editor** with a built-in PDF viewer.
+Open a project, press **F5** to build and read the result beside your source.
+For LaTeX, jump between a line and its PDF position with SyncTeX.
 
-![FoliTeX 0.9 editing a LaTeX paper next to its PDF, with Codex running in the Agent panel under the editor](docs/screenshot.png)
+[Download 0.10.0](https://github.com/aquistusfami/FoliTeX/releases/tag/v0.10.0) · [Arch Linux](#installing-on-arch-linux) · [Windows x64](#windows-x64-experimental) · [Build from source](#installing-on-linux-from-source) · [Changelog](CHANGELOG.md)
+
+![LaTeX in the dark theme with the compiled equations beside the source](docs/screenshot.png)
+
+**New in 0.10.0** — Search across files, rename LaTeX labels throughout a project,
+import an Overleaf ZIP and restore local checkpoints. Review agent edits, check
+Git diffs and insert citations from Zotero. Share one tab with a collaborator
+or try the new Typst editor.
+
+<details>
+<summary>Preview Typst in the light theme</summary>
+
+![Typst source and its rendered equations and table in the light theme](docs/typst.png)
+
+</details>
 
 > FoliTeX was previously developed as **TeXLite**. Its behaviour was informed by
 > studying TeXstudio and VS Code; it contains no code from either project and is
@@ -143,7 +156,7 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Place the cursor in a label key to find references or rename it across the active
   document. Rename opens the affected tabs and leaves changes unsaved. Review and
   save each tab, or undo once per tab. F2 in the file tree still renames files.
-- Dark interface modelled on VS Code: rounded panels, flat tabs that scroll sideways and
+- Light and dark themes, a Files / Outline switch and tabs that scroll sideways and
   name the folder when two files share a name, the bottom panel (Ctrl+J) under the editor.
 
 ## Installing on Arch Linux
@@ -153,7 +166,7 @@ Install the package attached to the latest
 Poppler, qtermwidget and the TeX Live core:
 
 ```bash
-sudo pacman -U https://github.com/aquistusfami/FoliTeX/releases/download/v0.9.0/folitex-0.9.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.0/folitex-0.10.0-1-x86_64.pkg.tar.zst
 ```
 
 Or build it yourself from the [PKGBUILD](packaging/aur/PKGBUILD) (also for aarch64):
@@ -255,11 +268,12 @@ delete at any time.
 
 ## Windows x64 (experimental)
 
-Existing Windows test builds are unsigned. See the [Code signing policy](docs/WINDOWS-SIGNING.md).
-To uninstall a portable build, close FoliTeX and delete its extracted folder.
+Download the [portable ZIP](https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.0/FoliTeX-0.10.0-windows-x64.zip).
+Extract the entire archive and open `FoliTeX/folitex.exe`. Version 0.10.0 is **unsigned**.
+See the [Code signing policy](docs/WINDOWS-SIGNING.md). To uninstall, close the
+application and delete the extracted folder.
 
-A cross-compiled Windows build opened a TeX source and a PDF under Wine on Linux.
-Native Windows validation is pending. To build from source, use an MSYS2 CLANG64 shell.
+To build from source, use an MSYS2 CLANG64 shell.
 
 ```bash
 pacman -S --needed git diffutils mingw-w64-clang-x86_64-{clang,lld,cmake,ninja,pkgconf,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell}

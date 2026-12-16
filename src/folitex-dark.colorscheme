@@ -1,11 +1,11 @@
 [Background]
 Bold=false
-Color=22,24,27
+Color=20,20,20
 Transparency=false
 
 [BackgroundIntense]
 Bold=true
-Color=22,24,27
+Color=20,20,20
 Transparency=false
 
 [Color0]

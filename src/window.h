@@ -284,7 +284,6 @@ private:
     QTreeWidget *m_outline;
     QTimer m_outlineTimer;
     QWidget *m_side;
-    QLabel *m_sideTitle;
     QStackedWidget *m_sideStack;
     QWidget *m_noFolder;
     QToolButton *m_filesButton;
