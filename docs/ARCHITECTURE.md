@@ -104,6 +104,12 @@ FoliTeX is a single Qt Widgets application. All logic lives in a static library,
 
 ## Document tools
 
+- GitPanel uses asynchronous Git subprocesses, null-delimited porcelain status
+  and literal pathspecs. The index and working tree are shown separately.
+- Zotero lookup uses Qt Network against the local personal library on port 23119.
+  Requests send the FoliTeX user agent, bypass proxies and decline redirects.
+  Import edits the existing source and bibliography tabs, including unsaved text.
+
 - In src/tools.cpp, libarchive streams ZIP entries into a new temporary directory.
   Only a successful import keeps the directory. Links, traversal paths, duplicate
   files and oversized archives fail before the workspace switches.

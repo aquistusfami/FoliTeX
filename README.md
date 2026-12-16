@@ -93,6 +93,11 @@ LaTeX workflow: edit, build, preview, jump between source and PDF.
 - Background rendering at the display's native pixel density with a bounded image
   cache; image-heavy pages render in a single Poppler call (≈7× faster than small tiles).
 
+**Git and Zotero**
+- View → Git opens the repository for the workspace, or the current file's folder if no workspace is open. Save before staging. Select a file to see its diff, stage or unstage the whole file, then commit all staged changes locally. A file can appear in both groups. Use Refresh after external Git operations. Git needs to be on PATH.
+- Insert → Cite from Zotero searches up to 50 matching works in your local personal library. Open Zotero and enable [local API access](https://www.zotero.org/support/dev/web_api/v3/local_api) in Settings → Advanced. Search by title or author, choose the work and select the project's BibTeX file. FoliTeX inserts the citation and appends the BibTeX entry in separate tabs. Save both tabs. A new bibliography starts as an empty file on disk and needs to be linked in your document.
+- An identical entry is reused. A different entry with the same key in the selected file stops the insertion. This is a one-time import. Changes in Zotero do not update previously imported entries.
+
 **Coding agents**
 - The Agent tab of the bottom panel runs the coding agent you already use — Claude Code,
   Codex, Gemini CLI, Antigravity (`agy`) or OpenCode — in the project folder, in an
@@ -225,29 +230,38 @@ delete at any time.
 | F5 shows `Cannot start latexmk` | Install `texlive-binextra` (Arch) or `latexmk` (Debian/Ubuntu). |
 | FoliTeX does not appear in the launcher | Log out and back in, or run `update-desktop-database ~/.local/share/applications`. |
 
-## Installing on Windows (experimental, untested)
+## Windows x64 (experimental)
 
-FoliTeX has not been built on Windows yet. The code avoids Linux-only calls outside
-`#ifdef Q_OS_UNIX`, so a build is expected to work with [MSYS2](https://www.msys2.org/)
-(UCRT64 shell):
+A cross-compiled Windows build opened a TeX source and a PDF under Wine on Linux.
+Native Windows validation is pending. To build from source, use an MSYS2 CLANG64 shell.
 
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell} diffutils
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build
+pacman -S --needed git diffutils mingw-w64-clang-x86_64-{clang,lld,cmake,ninja,pkgconf,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell}
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+./build/folitex.exe
 ```
 
-Install [TeX Live for Windows](https://tug.org/texlive/windows.html), which includes
-Perl, `latexmk`, `synctex` and the `ls-R` database. MiKTeX also works for building, but
-needs a separate Perl (e.g. Strawberry Perl) for `latexmk` and gives no package-name
-completion. Known differences on Windows:
+Install [TeX Live for Windows](https://tug.org/texlive/windows.html) and put its binaries on PATH.
+Keep the runtime DLLs and the Qt plugin directories beside the executable when moving it
+outside MSYS2. The agent opens in a separate terminal. Cancelling latexmk may leave child
+processes running.
 
-- Stopping a build ends `latexmk` but may leave its `pdflatex` child running.
-- The Agent panel opens the agent in its own console window (there is no embedded terminal).
-- There is no installer yet; run `build/folitex.exe` from the MSYS2 shell, or copy the
-  Qt and Poppler DLLs next to it (`windeployqt`).
+## macOS (experimental)
 
-Reports of Windows builds — working or not — are welcome as issues.
+Install Homebrew and MacTeX. Build a local app bundle with the following commands.
+
+```bash
+brew install cmake pkgconf qtbase qtsvg poppler-qt6 libarchive hunspell
+export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+cmake --build build --parallel
+open build/folitex.app
+```
+
+The bundle uses the local Homebrew libraries. It has not been signed or notarized.
+Finder launches include the MacTeX and Homebrew binary paths. Starting a coding agent
+opens Terminal and may prompt for macOS Automation permission. Native validation is pending.
 
 ## Using FoliTeX
 
@@ -282,6 +296,8 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+wheel in the editor | Larger / smaller editor text |
 | Alt+Z | Toggle word wrap |
 | Ctrl+F / F3 / Shift+F3 / Ctrl+G | Find (in the PDF when it has focus) / next / previous / go to line |
+| Ctrl+Alt+G | Open or refresh Git |
+| Ctrl+Alt+C | Cite from Zotero |
 | Ctrl+Alt+F | Find in Files |
 | Ctrl+Alt+S / Ctrl+Alt+H | Create checkpoint / local history |
 | Ctrl+Alt+D | Review agent changes in this tab |
@@ -319,7 +335,7 @@ Known limitations include the following.
 - Very large sources (tens of thousands of lines) use noticeably more memory, because
   the editor keeps pixel-smooth scrolling (Qt `QTextEdit`).
 - Developed on Linux (Arch, Wayland); the automated tests run offscreen at 100 %,
-  125 % and 200 % scale. Windows and macOS are untested (see Installing).
+  125 % and 200 % scale. Native Windows and macOS builds are experimental.
 
 ## Documentation
 

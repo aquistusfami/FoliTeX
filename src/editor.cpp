@@ -373,6 +373,17 @@ QString Editor::labelAtCursor() const
     return {};
 }
 
+QStringList Editor::bibliographies() const
+{
+    const QString root = BuildRunner::rootFile(property("path").toString());
+    if (root.isEmpty()) return {};
+    auto files = projectRefs(root, window()->findChildren<Editor *>()).bibFiles;
+    for (auto &file : files)
+        if (!file.endsWith(".bib", Qt::CaseInsensitive)) file += ".bib";
+    files.removeDuplicates();
+    return files;
+}
+
 struct BibEntry { QString key; QString path; int line; };
 
 static QList<BibEntry> bibEntries(const QStringList &files, const QList<Editor *> &editors = {})

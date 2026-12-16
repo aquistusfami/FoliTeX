@@ -67,6 +67,7 @@ public:
     QList<ProjectSource> projectSources(bool *complete = nullptr) const;
     static QList<LabelHit> labelHits(const QString &text);
     QString labelAtCursor() const;
+    QStringList bibliographies() const;
     static QString spellingText(const QString &text);
     bool definitionAt(QString &path, int &line) const;
     int lineNumber() const;

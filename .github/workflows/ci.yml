@@ -51,3 +51,39 @@ jobs:
         run: cmake --install build --prefix "$PWD/stage" && ./stage/bin/folitex --version
         env:
           QT_QPA_PLATFORM: offscreen
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install cmake pkgconf qtbase qtsvg poppler-qt6 libarchive hunspell
+      - name: Build and test macOS bundle
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+          cmake --build build --parallel 3
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests gitPanel zotero projectNavigation overleafZip
+          cmake --install build --prefix "$PWD/stage"
+          ./stage/folitex.app/Contents/MacOS/folitex -platform offscreen --quit-after 1000
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git diffutils mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-poppler-qt6 mingw-w64-clang-x86_64-libarchive mingw-w64-clang-x86_64-hunspell
+      - name: Build and test Windows executable
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe gitPanel zotero projectNavigation overleafZip
+          cmake --install build --prefix "$PWD/stage"
+          ./stage/bin/folitex.exe -platform offscreen --quit-after 1000

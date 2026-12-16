@@ -22,6 +22,10 @@ int main(int argc, char **argv)
 #endif
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+    // Finder does not load the shell paths for MacTeX and Homebrew.
+    qputenv("PATH", qgetenv("PATH") + ":/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin");
+#endif
     app.setApplicationName("FoliTeX");
     app.setApplicationVersion("0.9.0");
     app.setOrganizationName("Folitex");

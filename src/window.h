@@ -148,6 +148,8 @@ private:
     void reloadSource(Editor *editor);
     void watchSource(const QString &path);
     bool isInAgentTerminal(QWidget *widget) const;
+    void citeZotero();
+    QString insertCitation(const QString &file, const QString &bib);
     void importZip();
     static QString extractZip(const QString &zip, const QString &parent, QString &folder, QString &main);
     void checkSpelling();
@@ -183,6 +185,7 @@ private:
     QPlainTextEdit *m_log;
     QTabWidget *m_panel; // Problems, Output, Agent and Search under the editor
     class AgentPanel *m_agent;
+    class GitPanel *m_git = nullptr;
     QTreeWidget *m_problemsView;
     QToolButton *m_errorCount;
     QToolButton *m_warningCount;

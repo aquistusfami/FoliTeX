@@ -1,5 +1,6 @@
 #include "window.h"
 #include "agent.h"
+#include "gitpanel.h"
 #include "palette.h"
 #include <QApplication>
 #include <QFileDialog>
@@ -699,6 +700,7 @@ Window::Window() : m_runner(this)
     });
     add("Unfold all", QKeySequence("Ctrl+Alt+]"), [this] { if (auto *editor = currentEditor()) editor->unfoldAll(); });
     menu = menuBar->addMenu("&Insert");
+    add("Cite from Zotero…", QKeySequence("Ctrl+Alt+C"), [this] { citeZotero(); });
     add("Bold", QKeySequence("Ctrl+B"), insert("\\textbf{\u2022}"));
     add("Italic", QKeySequence("Ctrl+I"), insert("\\textit{\u2022}"));
     add("Underline", QKeySequence("Ctrl+U"), insert("\\underline{\u2022}"));
@@ -767,6 +769,13 @@ Window::Window() : m_runner(this)
     add("Clean auxiliary files", QKeySequence(), [this] { cleanAuxFiles(); });
     add("Word count", QKeySequence(), [this] { countWords(); });
     menu = menuBar->addMenu("&View");
+    add("Git", QKeySequence("Ctrl+Alt+G"), [this]
+    {
+        if (m_panel->currentWidget() == m_git) m_git->refresh();
+        m_panel->setCurrentWidget(m_git);
+        m_panel->show();
+        if (m_panelCollapsed) setPanelCollapsed(false);
+    });
     add("Command palette…", QKeySequence("Ctrl+K"), [this] { showPalette(false); })->setShortcuts({QKeySequence("Ctrl+K"), QKeySequence("Ctrl+Shift+P")});
     add("Quick open…", QKeySequence("Ctrl+P"), [this] { showPalette(true); });
     add("Go back", QKeySequence("Alt+Left"), [this] { navigate(false); });
@@ -1443,6 +1452,13 @@ Window::Window() : m_runner(this)
     m_results->setUniformRowHeights(true);
     m_results->setAccessibleName("Search results");
     m_panel->addTab(m_results, "Search");
+    m_git = new GitPanel([this]
+    {
+        if (!m_workspace.isEmpty()) return m_workspace;
+        const auto path = currentEditor() ? currentEditor()->property("path").toString() : QString();
+        return path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
+    });
+    m_panel->addTab(m_git, "Git");
     auto jumpToResult = [this](QTreeWidgetItem *item)
     {
         const QString path = item->data(0, Qt::UserRole).toString();
@@ -1504,9 +1520,11 @@ Window::Window() : m_runner(this)
     connect(m_panel, &QTabWidget::currentChanged, this, [this](int)
     {
         updatePanelActions();
-        if (m_panel->currentWidget() != m_agent || !m_vertical) return;
-        m_agent->refresh(); // picks up a CLI installed meanwhile
-        // Agent TUIs need room: a few terminal lines are not usable.
+        if (!m_vertical) return;
+        if (m_panel->currentWidget() == m_git) m_git->refresh();
+        else if (m_panel->currentWidget() == m_agent) m_agent->refresh();
+        else return;
+        // Give diffs and terminal sessions enough vertical room.
         if (m_panelCollapsed) setPanelCollapsed(false);
         if (const QList<int> sizes = m_vertical->sizes(); !m_panelMaximized && sizes.size() == 2)
         {
@@ -1969,6 +1987,7 @@ void Window::openWorkspace(const QString &directory)
     m_files->setRootIndex(m_fileModel->setRootPath(m_workspace));
     m_expandedFolders.clear();
     m_collapseButton->setEnabled(false);
+    if (m_git->isVisible()) m_git->refresh();
     m_rootButton->setText(QFileInfo(m_workspace).fileName());
     m_rootButton->setToolTip(m_workspace);
     showSide(m_files, false);
@@ -2747,6 +2766,7 @@ bool Window::save(Editor *editor, bool saveAs)
     }
     setTabTitle(editor);
     watchSource(savedPath);
+    if (m_git->isVisible()) m_git->refresh();
     addRecent(savedPath);
     return true;
 }

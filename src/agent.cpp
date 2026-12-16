@@ -160,6 +160,18 @@ void AgentPanel::openExternal(const QString &prompt)
     const QString exe = program();
     if (exe.isEmpty()) return;
     emit starting();
+#ifdef Q_OS_MACOS
+    const QString script = R"(on run argv
+        set cmd to "cd " & quoted form of item 1 of argv & " && "
+        repeat with i from 2 to count of argv
+            set cmd to cmd & quoted form of item i of argv & " "
+        end repeat
+        tell application "Terminal" to do script cmd
+    end run)";
+    if (!QProcess::startDetached("/usr/bin/osascript", QStringList{"-e", script, "--", m_directory(), exe} + command(prompt)))
+        m_hint->setText("Could not open Terminal.");
+    return;
+#endif
 #ifdef Q_OS_WIN
     // A console program started detached from a GUI app gets its own console window.
     // npm installs .cmd shims, which only cmd.exe runs.

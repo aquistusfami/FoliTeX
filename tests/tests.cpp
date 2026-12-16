@@ -1,4 +1,7 @@
 #include "window.h"
+#include "gitpanel.h"
+#include <QTcpServer>
+#include <QTcpSocket>
 #include "palette.h"
 #include "agent.h"
 #ifdef FOLITEX_TERMINAL
@@ -49,6 +52,8 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void gitPanel();
+    void zotero();
     void historyReview();
     void spelling();
     void overleafZip();
@@ -158,6 +163,114 @@ private slots:
 static void write(const QString &path, const QByteArray &text)
 {
     QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write(text), text.size());
+}
+
+void Tests::gitPanel()
+{
+    if (QStandardPaths::findExecutable("git").isEmpty()) QSKIP("Git unavailable");
+    QTemporaryDir dir;
+    auto git = [&](QStringList args)
+    {
+        QProcess p;
+        p.setWorkingDirectory(dir.path());
+        p.start("git", args);
+        if (!p.waitForFinished() || p.exitCode()) return QByteArray("failed");
+        return p.readAllStandardOutput();
+    };
+    QCOMPARE(git({"init", "-q"}), "");
+    QCOMPARE(git({"config", "user.name", "FoliTeX Test"}), "");
+    QCOMPARE(git({"config", "user.email", "test@example.invalid"}), "");
+    QCOMPARE(git({"config", "commit.gpgSign", "false"}), "");
+    QCOMPARE(git({"config", "core.hooksPath", "disabled-hooks"}), "");
+    write(dir.filePath("a [1].tex"), "first\n");
+    Window w;
+    w.openWorkspace(dir.path());
+    w.m_panel->setCurrentWidget(w.m_git);
+    auto *files = w.m_git->findChild<QTreeWidget *>();
+    auto *diff = w.m_git->findChild<QPlainTextEdit *>();
+    auto click = [&](const QString &name)
+    {
+        for (auto *button : w.m_git->findChildren<QPushButton *>())
+            if (button->text() == name) { button->click(); return; }
+        QFAIL("Missing Git action");
+    };
+    QTRY_COMPARE(files->topLevelItemCount(), 1);
+    files->setCurrentItem(files->topLevelItem(0));
+    QTRY_VERIFY(w.m_git->isEnabled());
+    click("Stage");
+    QTRY_VERIFY(w.m_git->isEnabled());
+    QCOMPARE(git({"diff", "--cached", "--name-only"}).trimmed(), "a [1].tex");
+    files->setCurrentItem(files->topLevelItem(0));
+    QTRY_VERIFY(diff->toPlainText().contains("+first"));
+    click("Unstage");
+    QTRY_VERIFY(w.m_git->isEnabled());
+    QCOMPARE(git({"diff", "--cached", "--name-only"}), "");
+    files->setCurrentItem(files->topLevelItem(0));
+    QTRY_VERIFY(w.m_git->isEnabled());
+    click("Stage");
+    QTRY_VERIFY(w.m_git->isEnabled());
+    w.m_git->findChild<QLineEdit *>()->setText("Save draft");
+    click("Commit staged");
+    QTRY_VERIFY(w.m_git->isEnabled());
+    QCOMPARE(git({"log", "-1", "--format=%s"}).trimmed(), "Save draft");
+    QCOMPARE(files->topLevelItemCount(), 0);
+}
+
+void Tests::zotero()
+{
+    QTemporaryDir dir;
+    const QString main = dir.filePath("main.tex"), bib = dir.filePath("refs.bib");
+    write(main, "\\documentclass{article}\n\\bibliography{refs}\n");
+    write(bib, "@book{old,title={Keep}}\n");
+    Window w;
+    QVERIFY(w.openSource(main));
+    auto *origin = w.currentEditor();
+    QCOMPARE(origin->bibliographies(), QStringList{bib});
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost, 23119)) QSKIP("Zotero port in use");
+    QByteArray request;
+    connect(&server, &QTcpServer::newConnection, &w, [&]
+    {
+        auto *socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, &w, [&, socket]
+        {
+            request += socket->readAll();
+            if (!request.contains("\r\n\r\n")) return;
+            const QByteArray result = R"([{"data":{"title":"Math","date":"2026"},"bibtex":"@book{new,title={Math}}"}])";
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                          + QByteArray::number(result.size()) + "\r\n\r\n" + result);
+            socket->disconnectFromHost();
+        });
+    });
+    QTimer interact;
+    int turns = 0;
+    connect(&interact, &QTimer::timeout, &w, [&]
+    {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        if (++turns > 200) { dialog->reject(); return; }
+        if (turns == 1)
+        {
+            dialog->findChild<QLineEdit *>()->setText("Math & logic");
+            for (auto *button : dialog->findChildren<QPushButton *>())
+                if (button->text() == "Search") button->click();
+        }
+        auto *list = dialog->findChild<QListWidget *>();
+        if (list && list->count()) { list->setCurrentRow(0); dialog->accept(); }
+    });
+    interact.start(10);
+    w.citeZotero();
+    interact.stop();
+    QVERIFY(request.startsWith("GET /api/users/0/items/top?"));
+    QVERIFY(request.contains("Math%20%26%20logic"));
+    QVERIFY(request.contains("User-Agent: FoliTeX/"));
+    QCOMPARE(w.currentEditor(), origin);
+    QVERIFY(origin->toPlainText().contains("\\cite{new}"));
+    QCOMPARE(w.insertCitation(bib, "@book{new,title={Math}}"), QString());
+    QVERIFY(!w.insertCitation(bib, "@book{new,title={Different}}").isEmpty());
+    QVERIFY(w.openSource(bib));
+    QCOMPARE(w.currentEditor()->toPlainText(), "@book{old,title={Keep}}\n@book{new,title={Math}}\n");
+    QVERIFY(w.currentEditor()->document()->isModified());
 }
 
 void Tests::historyReview()

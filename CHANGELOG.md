@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- Git panel for inspecting diffs, staging files and committing locally (Ctrl+Alt+G).
+- Search the local Zotero library and insert a BibTeX citation (Ctrl+Alt+C).
+- Experimental Windows and macOS build jobs, a macOS app bundle and Terminal launcher.
 - Local history with undoable checkpoint restoration and a diff for reviewing agent edits.
 - Hunspell spelling checks (F9) and Overleaf ZIP import into a new workspace.
 - Find in Files (Ctrl+Alt+F) and a Search tab with clickable results.
