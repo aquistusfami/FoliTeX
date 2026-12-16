@@ -352,7 +352,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+PgDown / Ctrl+PgUp | Next / previous tab |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom the PDF in / out / fit width |
 | Shift+F5 | Present the PDF full screen from the current page (Esc ends) |
-| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search) / side bar |
+| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search, Git) / side bar |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
 | Ctrl+L | Ask the coding agent about the selected lines |
 | View → Menu Bar, then Alt | Hide the menu bar; a lone Alt shows it until an item is used |
