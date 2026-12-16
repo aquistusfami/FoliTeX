@@ -255,6 +255,9 @@ delete at any time.
 
 ## Windows x64 (experimental)
 
+Existing Windows test builds are unsigned. See the [Code signing policy](docs/WINDOWS-SIGNING.md).
+To uninstall a portable build, close FoliTeX and delete its extracted folder.
+
 A cross-compiled Windows build opened a TeX source and a PDF under Wine on Linux.
 Native Windows validation is pending. To build from source, use an MSYS2 CLANG64 shell.
 

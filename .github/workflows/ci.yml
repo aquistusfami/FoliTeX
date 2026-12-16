@@ -59,7 +59,8 @@ jobs:
       - run: brew install cmake pkgconf qtbase qtsvg poppler-qt6 libarchive hunspell
       - name: Build and test macOS bundle
         run: |
-          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
+          export PKG_CONFIG_PATH
+          PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
           cmake --build build --parallel 3
           QT_QPA_PLATFORM=offscreen ./build/folitex_tests gitPanel zotero projectNavigation overleafZip
@@ -87,3 +88,63 @@ jobs:
           QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe gitPanel zotero projectNavigation overleafZip
           cmake --install build --prefix "$PWD/stage"
           ./stage/bin/folitex.exe -platform offscreen --quit-after 1000
+      - name: Check Windows product metadata
+        shell: pwsh
+        run: |
+          $info = (Get-Item -LiteralPath stage/bin/folitex.exe -ErrorAction Stop).VersionInfo
+          if ($info.ProductName -cne 'FoliTeX' -or !$info.ProductVersion -or
+              $info.FileVersion -cne $info.ProductVersion -or
+              ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$($info.ProductVersion)" -cne $env:GITHUB_REF_NAME)) {
+            throw "Invalid Windows product metadata or mismatched tag"
+          }
+      - name: Stage release executable
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-unsigned
+          path: stage/bin/folitex.exe
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      artifact: ${{ steps.unsigned.outputs.artifact-id }}
+
+  sign-windows:
+    needs: [windows, test, macos]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
+    runs-on: windows-latest
+    environment: windows-signing
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Request manual approval and download signed executable
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.windows.outputs.artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Verify Authenticode publisher and release metadata
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath signed/folitex.exe -ErrorAction Stop
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+          if ($signature.Status -ne 'Valid' -or
+              $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
+            throw "Invalid FoliTeX signature or unexpected publisher"
+          }
+          if ($exe.VersionInfo.ProductName -cne 'FoliTeX' -or
+              "v$($exe.VersionInfo.ProductVersion)" -cne $env:GITHUB_REF_NAME) {
+            throw "FoliTeX product or version does not match release"
+          }
+      - name: Store verified executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-signed
+          path: signed/folitex.exe
+          if-no-files-found: error

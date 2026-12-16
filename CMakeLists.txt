@@ -22,6 +22,11 @@ else()
 endif()
 target_compile_options(folitex_lib PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(folitex WIN32 MACOSX_BUNDLE src/main.cpp src/resources.qrc)
+if(WIN32)
+    enable_language(RC)
+    configure_file(packaging/windows/folitex.rc.in folitex.rc @ONLY)
+    target_sources(folitex PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/folitex.rc")
+endif()
 set_target_properties(folitex PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME FoliTeX
     MACOSX_BUNDLE_GUI_IDENTIFIER io.github.aquistusfami.folitex
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
