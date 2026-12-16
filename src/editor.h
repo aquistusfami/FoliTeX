@@ -42,6 +42,9 @@ protected:
     void highlightBlock(const QString &text) override;
 };
 
+struct ProjectSource { QString path, text; };
+struct LabelHit { QString key; int start; bool definition; };
+
 struct OutlineEntry
 {
     enum Kind { Section, Label, Include, Todo };
@@ -61,6 +64,9 @@ public:
     // PDF word (scored by its neighbours) inside the frame around the line; falls back to the line.
     void goToWord(int line, const QStringList &words, int clicked);
     // Target file and 1-based line for the \ref/\cite key under the caret, or false if none.
+    QList<ProjectSource> projectSources(bool *complete = nullptr) const;
+    static QList<LabelHit> labelHits(const QString &text);
+    QString labelAtCursor() const;
     bool definitionAt(QString &path, int &line) const;
     int lineNumber() const;
     void toggleComment();

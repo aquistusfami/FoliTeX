@@ -45,6 +45,7 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void projectNavigation();
     void rootFiles();
     void editorCommentUndo();
     void completionAndSnippets();
@@ -150,6 +151,61 @@ private slots:
 static void write(const QString &path, const QByteArray &text)
 {
     QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write(text), text.size());
+}
+
+void Tests::projectNavigation()
+{
+    QTemporaryDir dir;
+    const QString main = dir.filePath("main.tex"), part = dir.filePath("part.tex");
+    write(main, "\\documentclass{article}\n\\input{part}\n\\cref{other, eq:a} \\ref{eq:ab}\n");
+    write(part, "\\section{Part}\r\n\\label{eq:a} \\label{other}\r\n% \\ref{eq:a}\r\n"
+                "\\begin{verbatim}\r\n\\label{eq:a}\r\n\\end{verbatim}\r\n\\verb|\\ref{eq:a}|\r\n");
+    write(dir.filePath("extra.bib"), "needle\n");
+    Window window;
+    QVERIFY(window.openSource(main));
+    auto *root = window.currentEditor();
+    root->moveCursor(QTextCursor::End);
+    root->insertPlainText("Needle \\eqref{eq:a} \\autoref{eq:a}");
+    const QString original = root->toPlainText();
+    root->moveCursor(QTextCursor::Left);
+    QCOMPARE(root->labelAtCursor(), "eq:a");
+    window.searchProject("eq:a", true);
+    QCOMPARE(window.m_results->topLevelItemCount(), 3);
+    window.m_results->itemActivated(window.m_results->topLevelItem(0), 0);
+    QCOMPARE(root->lineNumber(), 3);
+    QCOMPARE(root->labelAtCursor(), "eq:a");
+    window.refreshOutline();
+    QCOMPARE(window.m_outline->topLevelItemCount(), 2);
+    auto *section = window.m_outline->topLevelItem(1)->child(0);
+    QVERIFY(section);
+    QCOMPARE(section->text(0), "Part");
+    QCOMPARE(section->childCount(), 2);
+    window.m_outline->itemClicked(section, 0);
+    auto *child = window.currentEditor();
+    QCOMPARE(child->property("path").toString(), part);
+    const QString before = child->toPlainText();
+    QVERIFY(!window.renameLabel("eq:a", "other").isEmpty());
+    QVERIFY(!window.renameLabel("eq:a", "bad,key").isEmpty());
+    QCOMPARE(root->toPlainText(), original);
+    QCOMPARE(window.renameLabel("eq:a", "eq:new"), QString());
+    QCOMPARE(window.currentEditor(), child);
+    QCOMPARE(root->toPlainText(), QString(original).replace("eq:a}", "eq:new}"));
+    QCOMPARE(child->toPlainText(), QString(before).replace(before.indexOf("eq:a"), 4, "eq:new"));
+    QFile disk(part);
+    QVERIFY(disk.open(QIODevice::ReadOnly));
+    QVERIFY(!disk.readAll().contains("eq:new"));
+    child->undoText();
+    root->undoText();
+    QCOMPARE(root->toPlainText(), original);
+    QCOMPARE(child->toPlainText(), before);
+    window.openWorkspace(dir.path());
+    window.searchProject("eq:a", false);
+    window.searchProject("needle", false);
+    QTRY_COMPARE(window.m_results->topLevelItemCount(), 2);
+    root->moveCursor(QTextCursor::End);
+    root->insertPlainText("\n\\input{missing}");
+    QVERIFY(!window.renameLabel("eq:a", "eq:new").isEmpty());
+    QCOMPARE(child->toPlainText(), before);
 }
 
 void Tests::rootFiles()
@@ -448,6 +504,7 @@ void Tests::workspaceTree()
     auto *rootRow = window.findChild<QToolButton *>("rootButton");
     QVERIFY(rootRow);
     QCOMPARE(rootRow->text(), QFileInfo(dir.path()).fileName());
+    QCoreApplication::processEvents(); // Let the newly shown sidebar settle before measuring it.
     int rootTop = rootRow->mapTo(&window, QPoint()).y();
     rootRow->click(); // collapses the tree, like VS Code's root folder row
     QVERIFY(!window.filesView()->isVisible());

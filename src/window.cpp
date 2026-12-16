@@ -44,6 +44,8 @@
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDirIterator>
+#include <QElapsedTimer>
+#include <memory>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QFontComboBox>
@@ -645,6 +647,28 @@ Window::Window() : m_runner(this)
             editor->document()->blockCount(), 1, &ok);
         if (ok) editor->goToLine(line);
     });
+    add("Find in files…", QKeySequence("Ctrl+Alt+F"), [this]
+    {
+        if (!currentEditor()) return;
+        QString query = QInputDialog::getText(this, "Find in files", "Search text:", QLineEdit::Normal,
+            currentEditor()->textCursor().selectedText());
+        if (!query.isEmpty()) searchProject(query, false);
+    });
+    add("Find references", QKeySequence("Shift+F12"), [this]
+    {
+        if (currentEditor()) searchProject(currentEditor()->labelAtCursor(), true);
+    });
+    m_renameLabel = add("Rename label…", QKeySequence("F2"), [this]
+    {
+        if (!currentEditor()) return;
+        const QString key = currentEditor()->labelAtCursor();
+        if (key.isEmpty()) { m_status->setText("Place the cursor on a label or reference"); return; }
+        QString name = QInputDialog::getText(this, "Rename label", "New label across the document:", QLineEdit::Normal, key);
+        if (name.isNull() || name == key) return;
+        QString error = renameLabel(key, name);
+        if (!error.isEmpty()) m_status->setText(error);
+    });
+    m_renameLabel->setShortcutContext(Qt::WidgetShortcut);
     add("Go to definition", QKeySequence("F12"), [this] { QString path; int line = 0; if (auto *e = currentEditor(); e && e->definitionAt(path, line) && (path.isEmpty() || openSource(path))) currentEditor()->goToLine(line); else if (currentEditor()) m_status->setText("No definition found"); });
     menu->addSeparator();
     add("Toggle comment", QKeySequence("Ctrl+/"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->toggleComment(); });
@@ -1107,7 +1131,7 @@ Window::Window() : m_runner(this)
     m_forwardButton = navButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>)", "Go forward · Alt+Right", true);
     m_tabs->setCornerWidget(navCorner, Qt::TopLeftCorner);
     m_palette = new Palette(this);
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this] { if (currentEditor()) setTabTitle(currentEditor()); refreshOutline(); updateTabButtons(); updatePosition(); noteLocation(); updateWelcome(); syncPdfToTab(currentEditor()); });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] { if (currentEditor()) setTabTitle(currentEditor()); m_outlineTimer.start(); updateTabButtons(); updatePosition(); noteLocation(); updateWelcome(); syncPdfToTab(currentEditor()); });
     m_outline = new QTreeWidget;
     m_outline->setHeaderHidden(true);
     m_outline->setIndentation(16);
@@ -1309,11 +1333,17 @@ Window::Window() : m_runner(this)
     activityLayout->addStretch();
     connect(m_outline, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item)
     {
-        if (auto *editor = currentEditor()) editor->goToLine(item->data(0, Qt::UserRole).toInt());
+        const QString path = item->data(0, Qt::UserRole + 2).toString();
+        const int line = item->data(0, Qt::UserRole).toInt();
+        if (line && (path.isEmpty() || openSource(path))) currentEditor()->goToLine(line);
     });
     m_outlineTimer.setSingleShot(true);
     m_outlineTimer.setInterval(300);
-    connect(&m_outlineTimer, &QTimer::timeout, this, &Window::refreshOutline);
+    connect(&m_outlineTimer, &QTimer::timeout, this, [this]
+    {
+        if (m_outline->isVisible() || (currentEditor() && currentEditor()->property("path").toString().isEmpty()))
+            refreshOutline();
+    });
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(1500);
@@ -1381,6 +1411,25 @@ Window::Window() : m_runner(this)
         return path.isEmpty() ? QDir::homePath() : QFileInfo(BuildRunner::rootFile(path)).absolutePath();
     });
     m_panel->addTab(m_agent, "Agent");
+    m_results = new QTreeWidget;
+    m_results->setRootIsDecorated(false);
+    m_results->setUniformRowHeights(true);
+    m_results->setAccessibleName("Search results");
+    m_panel->addTab(m_results, "Search");
+    auto jumpToResult = [this](QTreeWidgetItem *item)
+    {
+        const QString path = item->data(0, Qt::UserRole).toString();
+        if (path.isEmpty())
+        {
+            if (!m_searchOrigin || m_tabs->indexOf(m_searchOrigin) < 0) return;
+            m_tabs->setCurrentWidget(m_searchOrigin);
+        }
+        else if (!openSource(path)) return;
+        currentEditor()->goToLine(item->data(0, Qt::UserRole + 1).toInt(), item->data(0, Qt::UserRole + 2).toInt());
+        currentEditor()->setFocus();
+    };
+    connect(m_results, &QTreeWidget::itemClicked, this, jumpToResult);
+    connect(m_results, &QTreeWidget::itemActivated, this, jumpToResult);
     // VS Code's panel header: filter, collapse all, maximize and close on the right of the tabs.
     auto *panelActions = new QWidget;
     auto *panelLayout = new QHBoxLayout(panelActions);
@@ -1697,26 +1746,188 @@ void Window::reloadSource(Editor *editor)
     QTimer::singleShot(8000, this, [this, reloaded] { if (m_status->text() == reloaded) m_status->clear(); });
 }
 
-// shortcut: the outline covers the current tab only, upgrade by following \input/\include from the root file.
+void Window::searchProject(const QString &query, bool references)
+{
+    if (query.isEmpty()) { m_status->setText("Place the cursor on a label or reference"); return; }
+    delete m_searchTimer;
+    m_results->clear();
+    m_searchOrigin = currentEditor();
+    const bool workspace = !references && !m_workspace.isEmpty();
+    bool complete = true;
+    const auto files = workspace ? QList<ProjectSource>{} : currentEditor()->projectSources(&complete);
+    const QDir base = workspace ? QDir(m_workspace) : QFileInfo(files.first().path).absoluteDir();
+    auto scan = [this, base, references, query](const QString &path, const QString &text)
+    {
+        const QString name = path.isEmpty() ? "Untitled" : base.relativeFilePath(path);
+        int line = 1, start = 0, end = text.indexOf('\n');
+        auto append = [&](int pos)
+        {
+            if (m_results->topLevelItemCount() >= 5000) return false;
+            while (end >= 0 && end < pos)
+            {
+                ++line;
+                start = end + 1;
+                end = text.indexOf('\n', start);
+            }
+            if (end < 0) end = text.size();
+            int left = std::max(start, pos - 60);
+            auto *item = new QTreeWidgetItem(m_results);
+            item->setText(0, QString("%1:%2:%3    %4").arg(name).arg(line).arg(pos - start + 1)
+                .arg(text.mid(left, std::min(200, end - left)).trimmed()));
+            item->setData(0, Qt::UserRole, path);
+            item->setData(0, Qt::UserRole + 1, line);
+            item->setData(0, Qt::UserRole + 2, pos - start);
+            return true;
+        };
+        if (references)
+        {
+            for (const auto &hit : Editor::labelHits(text))
+                if (!hit.definition && hit.key == query && !append(hit.start)) break;
+        }
+        else
+        {
+            int pos = 0;
+            while ((pos = text.indexOf(query, pos, Qt::CaseInsensitive)) >= 0 && append(pos)) pos += query.size();
+        }
+    };
+    m_panel->setCurrentWidget(m_results);
+    m_panel->show();
+    if (m_panelCollapsed) setPanelCollapsed(false);
+    auto finish = [this, query, references](bool complete)
+    {
+        const int count = m_results->topLevelItemCount();
+        const QString noun = references ? (count == 1 ? "reference" : "references") : (count == 1 ? "match" : "matches");
+        m_results->setHeaderLabel(QString("%1 %2 for “%3”%4").arg(count)
+            .arg(noun, query, complete && count < 5000 ? "" : " (partial results)"));
+    };
+    if (!workspace)
+    {
+        for (const auto &file : files) scan(file.path, file.text);
+        finish(complete);
+        return;
+    }
+
+    QHash<QString, QString> open;
+    for (auto *editor : findChildren<Editor *>()) open.insert(editor->property("path").toString(), editor->toPlainText());
+    auto it = std::make_shared<QDirIterator>(m_workspace,
+        QStringList{"*.tex", "*.bib", "*.sty", "*.cls", "*.ltx", "*.tikz", "*.md", "*.txt"},
+        QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    m_results->setHeaderLabel("Searching…");
+    m_searchTimer = new QTimer(this);
+    connect(m_searchTimer, &QTimer::timeout, this, [this, it, open, scan, finish, complete]() mutable
+    {
+        QElapsedTimer batch;
+        batch.start();
+        while (it->hasNext() && m_results->topLevelItemCount() < 5000)
+        {
+            if (batch.elapsed() >= 8) return;
+            const QString path = it->next();
+            if (open.contains(path)) { scan(path, open.value(path)); continue; }
+            QFile file(path);
+            QString text;
+            if (!file.open(QIODevice::ReadOnly) || !decodeSource(file.readAll(), text).isEmpty() || file.error() != QFile::NoError)
+            { complete = false; continue; }
+            scan(path, text.replace("\r\n", "\n").replace('\r', '\n'));
+        }
+        m_searchTimer->stop();
+        m_searchTimer->deleteLater();
+        finish(complete);
+    });
+    m_searchTimer->start(0);
+}
+
+QString Window::renameLabel(const QString &key, const QString &replacement)
+{
+    static const QRegularExpression invalid(R"([\s{},\\%#$&^~\x00-\x1f])");
+    if (key.isEmpty() || replacement.isEmpty() || replacement.contains(invalid)) return "Invalid label name";
+    auto *origin = currentEditor();
+    bool complete;
+    const auto files = origin->projectSources(&complete);
+    if (!complete) return "Cannot rename across an incomplete project";
+    int definitions = 0;
+    struct Change { ProjectSource file; QList<int> positions; Editor *editor = nullptr; };
+    QList<Change> changes;
+    for (const auto &file : files)
+    {
+        QList<int> positions;
+        for (const auto &hit : Editor::labelHits(file.text))
+        {
+            if (hit.key == replacement) return "New label name already in use";
+            if (hit.key != key) continue;
+            definitions += hit.definition;
+            positions << hit.start;
+        }
+        if (!positions.isEmpty()) changes.append({file, positions});
+    }
+    if (definitions != 1) return "Rename requires exactly one label definition";
+    // Validate every buffer before modifying any of them.
+    QSet<Editor *> seen;
+    for (auto &change : changes)
+    {
+        if (!change.file.path.isEmpty() && !openSource(change.file.path))
+        {
+            m_tabs->setCurrentWidget(origin);
+            return "Cannot open " + change.file.path;
+        }
+        change.editor = currentEditor();
+        if (seen.contains(change.editor) || change.editor->isReadOnly() || change.editor->toPlainText() != change.file.text)
+        {
+            m_tabs->setCurrentWidget(origin);
+            return "Source changed or unavailable: " + change.file.path;
+        }
+        seen.insert(change.editor);
+    }
+    m_tabs->setCurrentWidget(origin);
+    for (const auto &change : changes)
+    {
+        QTextCursor cursor(change.editor->document());
+        cursor.beginEditBlock();
+        for (auto it = change.positions.crbegin(); it != change.positions.crend(); ++it)
+        {
+            cursor.setPosition(*it);
+            cursor.setPosition(*it + key.size(), QTextCursor::KeepAnchor);
+            cursor.insertText(replacement);
+        }
+        cursor.endEditBlock();
+    }
+    m_status->setText(QString("Renamed in %1 file(s) · Review and save each tab").arg(changes.size()));
+    return {};
+}
+
 void Window::refreshOutline()
 {
+    m_outlineTimer.stop();
     m_outline->clear();
     auto *editor = currentEditor();
     if (!editor) return;
-    QList<QPair<int, QTreeWidgetItem *>> parents;
-    for (const auto &entry : Editor::outline(editor->toPlainText()))
+    const auto files = editor->projectSources();
+    const QDir base = QFileInfo(files.first().path).absoluteDir();
+    for (const auto &file : files)
     {
-        if (entry.kind == OutlineEntry::Section)
-            while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
-        auto *item = parents.isEmpty() ? new QTreeWidgetItem(m_outline) : new QTreeWidgetItem(parents.last().second);
-        static const QStringList prefixes = {"", "label  ", "file  ", "TODO  "};
-        static const QStringList colors = {"#BEC9C6", "#79BFD6", "#B294BB", "#CCA700"};
-        item->setText(0, prefixes[entry.kind] + (entry.title.isEmpty() ? "…" : entry.title));
-        item->setForeground(0, themeColor(colors[entry.kind]));
-        item->setData(0, Qt::UserRole, entry.line);
-        item->setData(0, Qt::UserRole + 1, entry.kind);
-        item->setToolTip(0, QString("Line %1").arg(entry.line));
-        if (entry.kind == OutlineEntry::Section) parents.append({entry.level, item});
+        auto *group = m_outline->invisibleRootItem();
+        if (files.size() > 1)
+        {
+            group = new QTreeWidgetItem(group, {base.relativeFilePath(file.path)});
+            group->setData(0, Qt::UserRole + 2, file.path);
+            group->setData(0, Qt::UserRole, 1);
+            group->setData(0, Qt::UserRole + 1, -1);
+        }
+        QList<QPair<int, QTreeWidgetItem *>> parents;
+        for (const auto &entry : Editor::outline(file.text))
+        {
+            if (entry.kind == OutlineEntry::Section)
+                while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
+            auto *item = parents.isEmpty() ? new QTreeWidgetItem(group) : new QTreeWidgetItem(parents.last().second);
+            static const QStringList prefixes = {"", "label  ", "file  ", "TODO  "};
+            static const QStringList colors = {"#BEC9C6", "#79BFD6", "#B294BB", "#CCA700"};
+            item->setText(0, prefixes[entry.kind] + (entry.title.isEmpty() ? "…" : entry.title));
+            item->setForeground(0, themeColor(colors[entry.kind]));
+            item->setData(0, Qt::UserRole, entry.line);
+            item->setData(0, Qt::UserRole + 1, entry.kind);
+            item->setData(0, Qt::UserRole + 2, file.path);
+            item->setToolTip(0, QString("Line %1").arg(entry.line));
+            if (entry.kind == OutlineEntry::Section) parents.append({entry.level, item});
+        }
     }
     m_outline->expandAll();
     syncOutline();
@@ -1746,6 +1957,7 @@ void Window::showSide(QWidget *page, bool toggle)
     m_sideTitle->setText(page == m_outline ? "Outline" : "Explorer");
     m_filesButton->setChecked(!close && page == m_files);
     m_outlineButton->setChecked(!close && page == m_outline);
+    if (!close && page == m_outline) refreshOutline();
 }
 
 void Window::toggleZen()
@@ -2018,13 +2230,15 @@ void Window::syncOutline()
     QTreeWidgetItem *best = nullptr;
     // The last section starting at or above the cursor line is where the cursor is, as in TeXstudio's structure view.
     for (QTreeWidgetItemIterator it(m_outline); *it; ++it)
-        if ((*it)->data(0, Qt::UserRole + 1) == OutlineEntry::Section && (*it)->data(0, Qt::UserRole).toInt() <= line) best = *it;
+        if ((*it)->data(0, Qt::UserRole + 2).toString() == editor->property("path").toString()
+            && (*it)->data(0, Qt::UserRole + 1) == OutlineEntry::Section && (*it)->data(0, Qt::UserRole).toInt() <= line) best = *it;
     if (best && best != m_outline->currentItem()) m_outline->setCurrentItem(best);
 }
 
 Editor *Window::newDocument(const QString &text)
 {
     auto *editor = new Editor;
+    editor->addAction(m_renameLabel);
     editor->setPlainText(text);
     editor->document()->setModified(false);
     int index = m_tabs->addTab(editor, "Untitled");

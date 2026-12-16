@@ -213,7 +213,7 @@ static PackageWords scannedPackage(const QString &name, int depth = 0)
 }
 
 // Source text: the open tab's (unsaved edits included), else the file on disk.
-static QString sourceText(const QString &path, const QList<Editor *> &editors)
+static QString sourceText(const QString &path, const QList<Editor *> &editors, bool *complete = nullptr)
 {
     const QString clean = QDir::cleanPath(path);
     for (const auto *editor : editors)
@@ -223,20 +223,46 @@ static QString sourceText(const QString &path, const QList<Editor *> &editors)
     }
     static QHash<QString, QPair<QDateTime, QString>> cache;
     QFileInfo info(clean);
-    if (!info.isFile()) return {};
+    if (!info.isFile()) { if (complete) *complete = false; return {}; }
     auto &cached = cache[clean];
     if (cached.first != info.lastModified())
     {
         QFile file(clean);
-        if (!file.open(QIODevice::ReadOnly)) return {};
-        cached = {info.lastModified(), QString::fromUtf8(file.readAll())};
+        if (!file.open(QIODevice::ReadOnly)) { if (complete) *complete = false; return {}; }
+        const QByteArray bytes = file.readAll();
+        if (file.error() != QFile::NoError || !bytes.isValidUtf8())
+        {
+            if (complete) *complete = false;
+            return {};
+        }
+        cached = {info.lastModified(), QString::fromUtf8(bytes)};
     }
     return cached.second;
+}
+
+const QStringList verbatimEnvironments = {"verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "filecontents"};
+
+// Keep UTF-16 positions and line numbers aligned with QTextCursor.
+static QString maskedSource(const QString &text, bool keepComments = false)
+{
+    static const QRegularExpression raw(
+        R"((?<!\\)(?:\\\\)*\K(%[^\n]*|\\verb\*?([^a-zA-Z\s])[^\n]*?\2|\\begin\s*\{(verbatim\*?|Verbatim|lstlisting|minted|comment|filecontents)\}[\s\S]*?(?:\\end\s*\{\3\}|\z)))");
+    QString out = text;
+    for (auto it = raw.globalMatch(text); it.hasNext();)
+    {
+        const auto m = it.next();
+        if (keepComments && text.at(m.capturedStart()) == '%') continue;
+        for (int i = m.capturedStart(); i < m.capturedEnd(); ++i)
+            if (text.at(i) != '\n') out[i] = ' ';
+    }
+    return out;
 }
 
 struct RefLocation { QString path; int line; };
 struct ProjectRefs
 {
+    QList<ProjectSource> sources;
+    bool complete = true;
     QStringList labels;
     QHash<QString, RefLocation> labelLocations;
     QStringList bibFiles;
@@ -246,8 +272,7 @@ struct ProjectRefs
 static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &editors)
 {
     static const QRegularExpression command(
-        R"(\\(input|include|subfile|bibliography|addbibresource|label)\s*(?:\[[^\]]*\])?\{([^{}]+)\})");
-    static const QRegularExpression comment(R"((?<!\\)(?:\\\\)*\K%.*$)", QRegularExpression::MultilineOption);
+        R"((?<!\\)(?:\\\\)*\K\\(input|include|subfile|bibliography|addbibresource|label)\s*(?:\[[^\]]*\])?\{([^{}]+)\})");
     const QString cleanRoot = QDir::cleanPath(QFileInfo(root).absoluteFilePath());
     QDir base = QFileInfo(cleanRoot).absoluteDir();
     ProjectRefs refs;
@@ -258,8 +283,10 @@ static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &edito
         QString path = queue.takeFirst();
         if (seen.contains(path)) continue;
         seen.insert(path);
-        QString text = sourceText(path, editors);
-        text.remove(comment);
+        QString text = sourceText(path, editors, &refs.complete);
+        text.replace("\r\n", "\n").replace('\r', '\n').replace(QChar::Nbsp, ' ');
+        refs.sources.append({path, text});
+        text = maskedSource(text);
         int pos = 0, line = 1;
         for (auto it = command.globalMatch(text); it.hasNext();)
         {
@@ -284,7 +311,51 @@ static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &edito
             }
         }
     }
+    refs.complete &= queue.isEmpty();
     return refs;
+}
+
+QList<ProjectSource> Editor::projectSources(bool *complete) const
+{
+    const QString path = property("path").toString();
+    const QString root = path.isEmpty() ? QString() : BuildRunner::rootFile(path);
+    auto refs = root.isEmpty() ? ProjectRefs{} : projectRefs(root, window()->findChildren<Editor *>());
+    if (complete) *complete = refs.complete && (path.isEmpty() || !root.isEmpty());
+    for (const auto &file : refs.sources)
+        if (file.path == path) return refs.sources;
+    refs.sources.append({path, toPlainText()});
+    return refs.sources;
+}
+
+QList<LabelHit> Editor::labelHits(const QString &text)
+{
+    static const QRegularExpression command(
+        R"((?<!\\)(?:\\\\)*\K\\(label|ref|eqref|autoref|cref|Cref|pageref|nameref|vref|subref)\*?\s*\{([^{}]*)\})");
+    const QString source = maskedSource(text);
+    QList<LabelHit> hits;
+    for (auto it = command.globalMatch(source); it.hasNext();)
+    {
+        const auto m = it.next();
+        if (m.captured(1) == "label" && m.capturedView(2).contains(',')) continue;
+        int start = m.capturedStart(2);
+        for (const auto part : m.capturedView(2).split(','))
+        {
+            auto key = part.trimmed();
+            const int offset = start + int(key.data() - part.data());
+            if (!key.isEmpty() && QStringView(text).mid(offset, key.size()) == key)
+                hits.append({key.toString(), offset, m.captured(1) == "label"});
+            start += part.size() + 1;
+        }
+    }
+    return hits;
+}
+
+QString Editor::labelAtCursor() const
+{
+    const int pos = textCursor().position();
+    for (const auto &hit : labelHits(toPlainText()))
+        if (pos >= hit.start && pos <= hit.start + hit.key.size()) return hit.key;
+    return {};
 }
 
 struct BibEntry { QString key; QString path; int line; };
@@ -488,7 +559,6 @@ namespace
 enum Mode { Text, InlineMath, DisplayMath, MathEnvironment, Verbatim };
 const QStringList mathEnvironments = {"equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*",
     "flalign", "flalign*", "alignat", "alignat*", "eqnarray", "eqnarray*", "displaymath", "math"};
-const QStringList verbatimEnvironments = {"verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "filecontents"};
 const QStringList keywordCommands = {"begin", "end", "item", "part", "chapter", "section", "subsection", "subsubsection",
     "paragraph", "subparagraph", "frametitle", "framesubtitle", "documentclass", "usepackage", "input", "include",
     "maketitle", "tableofcontents", "newcommand", "renewcommand", "def", "usetheme", "title", "author", "date", "label",
@@ -1800,7 +1870,8 @@ QList<OutlineEntry> Editor::outline(const QString &text)
     static const QRegularExpression todoComment(R"(^%\s*TODO:?\s*(.*))", QRegularExpression::CaseInsensitiveOption);
     QList<OutlineEntry> entries;
     int number = 0;
-    for (const auto &line : QStringView(text).split('\n'))
+    const QString source = maskedSource(text, true);
+    for (const auto &line : QStringView(source).split('\n'))
     {
         ++number;
         if (!line.contains('\\') && !line.contains('%')) continue;

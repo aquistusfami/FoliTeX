@@ -81,7 +81,14 @@ LaTeX workflow: edit, build, preview, jump between source and PDF.
 - Open a folder as a workspace (Ctrl+Alt+O) to browse TeX/BibTeX/PDF/image files, with
   file-type icons and a collapsible root folder. Create, rename (F2), delete (Del, to the
   trash) and copy the path of files and folders, as in VS Code; open tabs follow renames.
-- Outline of sections, labels, included files and TODOs; click to jump.
+- Outline groups sections, labels, included files and TODOs by source file. Click to jump.
+- Find in Files searches literal text without case sensitivity in the workspace's
+  TeX, BibTeX, style, class, LTX, TikZ, Markdown and plain text files, skipping hidden
+  paths and symlinks. Without a workspace it searches the active document and its
+  included sources. Search shows up to 5,000 matches and uses unsaved tab contents.
+- Place the cursor in a label key to find references or rename it across the active
+  document. Rename opens the affected tabs and leaves changes unsaved. Review and
+  save each tab, or undo once per tab. F2 in the file tree still renames files.
 - Dark interface modelled on VS Code: rounded panels, flat tabs that scroll sideways and
   name the folder when two files share a name, the bottom panel (Ctrl+J) under the editor.
 
@@ -249,6 +256,8 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+wheel in the editor | Larger / smaller editor text |
 | Alt+Z | Toggle word wrap |
 | Ctrl+F / F3 / Shift+F3 / Ctrl+G | Find (in the PDF when it has focus) / next / previous / go to line |
+| Ctrl+Alt+F | Find in Files |
+| F12 / Shift+F12 / F2 in the editor | Go to definition / find label references / rename label |
 | Ctrl+H or Ctrl+R | Replace, Replace All in the current file |
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S / Ctrl+W | New / open / save / save as / close |
 | Ctrl+Alt+O | Open a workspace folder |
@@ -258,7 +267,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+PgDown / Ctrl+PgUp | Next / previous tab |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom the PDF in / out / fit width |
 | Shift+F5 | Present the PDF full screen from the current page (Esc ends) |
-| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent) / side bar |
+| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search) / side bar |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
 | Ctrl+L | Ask the coding agent about the selected lines |
 | View → Menu Bar, then Alt | Hide the menu bar; a lone Alt shows it until an item is used |
@@ -269,10 +278,12 @@ External Viewer.
 
 ## Status and limitations
 
-FoliTeX is young (0.7) and deliberately smaller than TeXstudio. Known gaps:
+Known limitations include the following.
 
-- No spell or grammar checking, no full LaTeX parser, no project-wide search.
-- The outline covers the current file only.
+- No spell or grammar checking or full LaTeX parser.
+- Outline and label tools follow up to 300 sources via literal \input, \include
+  and \subfile paths. They do not expand macros. Check custom reference commands
+  with Find in Files before saving a rename.
 - Previews use pdfLaTeX and the preamble's math packages; formulas that need other
   packages or beamer commands show no preview.
 - PDF text selection stays within one page.

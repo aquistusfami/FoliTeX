@@ -149,6 +149,8 @@ private:
     void watchSource(const QString &path);
     bool isInAgentTerminal(QWidget *widget) const;
     void refreshOutline();
+    void searchProject(const QString &query, bool references);
+    QString renameLabel(const QString &key, const QString &replacement);
     void showSide(QWidget *page, bool toggle = true);
     void syncOutline();
     void syncProcess(QStringList arguments, std::function<void(QString)> complete);
@@ -173,7 +175,7 @@ private:
     PdfView *m_pdf;
     QWidget *m_pdfPane;
     QPlainTextEdit *m_log;
-    QTabWidget *m_panel; // Problems, Output and Agent under the editor
+    QTabWidget *m_panel; // Problems, Output, Agent and Search under the editor
     class AgentPanel *m_agent;
     QTreeWidget *m_problemsView;
     QToolButton *m_errorCount;
@@ -264,6 +266,10 @@ private:
     QFileSystemWatcher m_sourceWatcher;
     QTimer m_sourceReload;
     QSet<QString> m_changedSources;
+    QAction *m_renameLabel;
+    QTreeWidget *m_results;
+    QPointer<Editor> m_searchOrigin;
+    QPointer<QTimer> m_searchTimer;
     QTreeWidget *m_outline;
     QTimer m_outlineTimer;
     QWidget *m_side;

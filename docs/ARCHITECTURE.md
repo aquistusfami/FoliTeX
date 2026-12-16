@@ -29,6 +29,12 @@ FoliTeX is a single Qt Widgets application. All logic lives in a static library,
 - `\ref`/`\cite` completion walks the project from the root (`BuildRunner::rootFile`)
   through `\input`/`\include`/`\subfile`; open tabs supply their unsaved text, other files
   are read from disk and cached by modification time.
+- The outline and label tools use the same project traversal. Masking comments and
+  verbatim text preserves UTF-16 offsets for Qt. Rename validates all affected tabs
+  before editing in reverse offset order, with one undo block per tab.
+- Find in Files uses the active document when no workspace is open. Workspace searches
+  yield to the event loop between batches of files. Starting another search cancels
+  the previous timer.
 - Hover previews (`Editor::preview`): `mathAt()` finds the formula around the pointer,
   `imageAt()` the figure. Formulas compile with `pdflatex` in a temporary directory and
   `pdftocairo` turns the page into a PNG; both run as `QProcess`es, results are cached

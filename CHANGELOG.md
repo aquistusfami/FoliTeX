@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- Find in Files (Ctrl+Alt+F) and a Search tab with clickable results.
+- Project outline grouped by source file, Find References (Shift+F12) and Rename Label
+  (F2 in the editor). Renames stay open for review and undo in each affected tab.
 - Go to definition (F12): from `\ref`/`\eqref`/`\autoref`/`\cref`/`\pageref` to the `\label`,
   from `\cite` and friends to the `.bib` entry; Alt+Left goes back.
 - `% !TeX program = xelatex` (also `TS-program`, any case) picks the engine for that build;
