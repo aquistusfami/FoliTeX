@@ -102,6 +102,7 @@ void AgentPanel::send(const QString &prompt)
 #ifdef FOLITEX_TERMINAL
     if (auto *terminal = qobject_cast<QTermWidget *>(m_terminal.data()))
     {
+        emit starting();
         terminal->sendText(prompt);
         // Enter on its own, so a TUI that takes fast input for a paste still submits it.
         QTimer::singleShot(150, terminal, [terminal] { terminal->sendText("\r"); });
@@ -135,6 +136,7 @@ void AgentPanel::start(const QString &prompt)
     m_layout->addWidget(terminal, 1);
     m_terminal = terminal;
     m_start->setText("Restart");
+    emit starting();
     terminal->startShellProgram();
     terminal->setFocus();
 #else
@@ -157,6 +159,7 @@ void AgentPanel::openExternal(const QString &prompt)
 {
     const QString exe = program();
     if (exe.isEmpty()) return;
+    emit starting();
 #ifdef Q_OS_WIN
     // A console program started detached from a GUI app gets its own console window.
     // npm installs .cmd shims, which only cmd.exe runs.

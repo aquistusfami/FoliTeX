@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Local history with undoable checkpoint restoration and a diff for reviewing agent edits.
+- Hunspell spelling checks (F9) and Overleaf ZIP import into a new workspace.
 - Find in Files (Ctrl+Alt+F) and a Search tab with clickable results.
 - Project outline grouped by source file, Find References (Shift+F12) and Rename Label
   (F2 in the editor). Renames stay open for review and undo in each affected tab.

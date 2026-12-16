@@ -46,6 +46,32 @@ LaTeX workflow: edit, build, preview, jump between source and PDF.
 - Safe saving: atomic writes, BOM / NBSP / CRLF preserved, invalid UTF-8 refused.
 - The open files, cursors and PDF come back on the next start; File → Open Recent.
 
+**Local history and review**
+- File → Create checkpoint captures the active tab, including unsaved text. Save a
+  new file once so FoliTeX has a path for its history. File → Local history compares
+  earlier versions against this tab. Restore in editor is undoable and leaves the
+  file on disk untouched until you save.
+- FoliTeX keeps up to 20 snapshots per path, including earlier text before saves
+  and external reloads. Snapshots are plain UTF-8 files in
+  ~/.local/share/Folitex/FoliTeX/history/ on Linux by default. They persist after
+  deleting or renaming the original file. Remove that directory to clear history.
+- Edit → Review agent changes compares the current tab with its latest agent
+  checkpoint. Starting an agent or sending a prompt through FoliTeX snapshots the
+  active document's linked TeX sources. Direct terminal input does not create a
+  checkpoint per prompt. CLI tools write directly to disk, so review happens after
+  edits and can include your own changes. The diff view uses GNU diff.
+
+**Spelling and imports**
+- Edit → Check spelling checks the current tab with Hunspell. Choose an installed
+  UTF-8 dictionary or browse to a .dic file with a matching .aff file. Pick a
+  suggestion or enter a correction. Keep the original to skip that word. The
+  checker skips comments, common math environments, verbatim blocks and citation
+  keys. Custom macros can still produce false positives.
+- File → Import Overleaf ZIP extracts a project into a new folder inside the
+  directory you choose. FoliTeX opens main.tex when available, otherwise the
+  first TeX source. It does not build automatically. Only compile trusted projects.
+  Imports are limited to 10,000 entries and 512 MiB of extracted data.
+
 **Build and preview**
 - One-key asynchronous builds through `latexmk` with pdfLaTeX, LuaLaTeX or XeLaTeX;
   `% !TeX root = …` for multi-file projects and `% !TeX program = …` (`TS-program`) to
@@ -126,7 +152,7 @@ a successful build.
 Arch Linux, Manjaro, EndeavourOS:
 
 ```bash
-sudo pacman -S --needed base-devel git cmake qt6-base qt6-svg poppler-qt6 qtermwidget \
+sudo pacman -S --needed base-devel git cmake qt6-base qt6-svg poppler-qt6 libarchive hunspell hunspell-en_us diffutils qtermwidget \
     texlive-bin texlive-binextra texlive-latexextra texlive-langother texlive-xetex texlive-fontsrecommended
 ```
 
@@ -134,7 +160,7 @@ Debian 13, Ubuntu 25.04 and newer:
 
 ```bash
 sudo apt install build-essential git cmake pkg-config qt6-base-dev qt6-svg-plugins \
-    libpoppler-qt6-dev poppler-utils latexmk texlive-latex-extra texlive-lang-other \
+    libpoppler-qt6-dev libarchive-dev libhunspell-dev hunspell-en-us diffutils poppler-utils latexmk texlive-latex-extra texlive-lang-other \
     texlive-extra-utils
 ```
 
@@ -206,7 +232,7 @@ FoliTeX has not been built on Windows yet. The code avoids Linux-only calls outs
 (UCRT64 shell):
 
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,poppler-qt6}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell} diffutils
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build
 ```
@@ -257,6 +283,9 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Alt+Z | Toggle word wrap |
 | Ctrl+F / F3 / Shift+F3 / Ctrl+G | Find (in the PDF when it has focus) / next / previous / go to line |
 | Ctrl+Alt+F | Find in Files |
+| Ctrl+Alt+S / Ctrl+Alt+H | Create checkpoint / local history |
+| Ctrl+Alt+D | Review agent changes in this tab |
+| F9 | Check spelling |
 | F12 / Shift+F12 / F2 in the editor | Go to definition / find label references / rename label |
 | Ctrl+H or Ctrl+R | Replace, Replace All in the current file |
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S / Ctrl+W | New / open / save / save as / close |
@@ -280,7 +309,7 @@ External Viewer.
 
 Known limitations include the following.
 
-- No spell or grammar checking or full LaTeX parser.
+- No grammar checking or full LaTeX parser.
 - Outline and label tools follow up to 300 sources via literal \input, \include
   and \subfile paths. They do not expand macros. Check custom reference commands
   with Find in Files before saving a rename.

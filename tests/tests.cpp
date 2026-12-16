@@ -4,6 +4,10 @@
 #ifdef FOLITEX_TERMINAL
 #include <qtermwidget.h>
 #endif
+#include <archive.h>
+#include <archive_entry.h>
+#include <QInputDialog>
+#include <QSettings>
 #include <QComboBox>
 #include <QListWidget>
 #include <QToolButton>
@@ -45,6 +49,9 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void historyReview();
+    void spelling();
+    void overleafZip();
     void projectNavigation();
     void rootFiles();
     void editorCommentUndo();
@@ -151,6 +158,120 @@ private slots:
 static void write(const QString &path, const QByteArray &text)
 {
     QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write(text), text.size());
+}
+
+void Tests::historyReview()
+{
+    QTemporaryDir dir;
+    const auto path = dir.filePath("paper.tex");
+    write(path, "original\r\n");
+    Window w;
+    QVERIFY(w.openSource(path));
+    auto *e = w.currentEditor();
+    e->setPlainText("checkpoint\n");
+    QVERIFY(w.save(e));
+    QCOMPARE(Window::history(path).size(), 1);
+    emit w.m_agent->starting();
+    write(path, "agent edit\r\n");
+    w.reloadSource(e);
+    QCOMPARE(Window::history(path).size(), 3);
+    bool reviewed = false;
+    QTimer::singleShot(0, &w, [&]
+    {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto patch = dialog->findChild<QPlainTextEdit *>()->toPlainText();
+        reviewed = patch.contains("-checkpoint") && patch.contains("+agent edit")
+            && dialog->findChild<QComboBox *>()->currentText().contains("Agent");
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == "Restore in editor") { button->click(); return; }
+        dialog->reject();
+    });
+    w.showHistory(true);
+    QVERIFY(reviewed);
+    QCOMPARE(e->toPlainText(), "checkpoint\n");
+    QVERIFY(e->document()->isModified());
+    QFile source(path);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    QCOMPARE(source.readAll(), "agent edit\r\n");
+    e->undoText();
+    QCOMPARE(e->toPlainText(), "agent edit\n");
+    for (int i = 0; i < 22; ++i) QVERIFY(w.checkpoint(path, QString::number(i), "Checkpoint"));
+    const auto versions = Window::history(path);
+    QCOMPARE(versions.size(), 20);
+    QFile newest(versions.first());
+    QVERIFY(newest.open(QIODevice::ReadOnly));
+    QCOMPARE(newest.readAll(), "21");
+}
+
+void Tests::spelling()
+{
+    QTemporaryDir dir;
+    const auto dic = dir.filePath("test.dic");
+    write(dic, "2\nhello\nworld\n");
+    write(dir.filePath("test.aff"), "SET UTF-8\n");
+    QSettings settings;
+    const auto previous = settings.value("dictionary");
+    auto cleanup = qScopeGuard([&] {
+        if (previous.isValid()) settings.setValue("dictionary", previous);
+        else settings.remove("dictionary");
+    });
+    settings.setValue("dictionary", dic);
+    Window w;
+    auto *editor = w.currentEditor();
+    const QString prefix = "\\section{hello} $zzz$ \\label{xyz} \\ref{xyz} % zzz\n"
+                           "\\begin{align}zzz\\end{align} \\verb|zzz| ";
+    editor->setPlainText(prefix + "helo worlld");
+    int step = 0;
+    QTimer respond;
+    connect(&respond, &QTimer::timeout, &w, [&]
+    {
+        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        if (!dialog) { if (auto *other = qobject_cast<QDialog *>(QApplication::activeModalWidget())) other->reject(); return; }
+        if (++step > 3) { dialog->reject(); return; }
+        if (step == 2) dialog->setTextValue("hello");
+        if (step == 3) dialog->setTextValue("world");
+        dialog->accept();
+    });
+    respond.start(5);
+    w.checkSpelling();
+    QCOMPARE(step, 3);
+    QCOMPARE(editor->toPlainText(), prefix + "hello world");
+}
+
+void Tests::overleafZip()
+{
+    QTemporaryDir dir;
+    const auto zip = dir.filePath("export.zip");
+    auto create = [&](const QString &extra)
+    {
+        auto *a = archive_write_new();
+        QCOMPARE(archive_write_set_format_zip(a), ARCHIVE_OK);
+        QCOMPARE(archive_write_open_filename(a, QFile::encodeName(zip)), ARCHIVE_OK);
+        for (const auto &name : QStringList{"main.tex", extra})
+        {
+            auto *entry = archive_entry_new();
+            archive_entry_set_pathname(entry, name.toUtf8());
+            archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_perm(entry, 0644);
+            archive_entry_set_size(entry, 4);
+            QCOMPARE(archive_write_header(a, entry), ARCHIVE_OK);
+            QCOMPARE(archive_write_data(a, "text", 4), 4);
+            archive_entry_free(entry);
+        }
+        QCOMPARE(archive_write_free(a), ARCHIVE_OK);
+    };
+    QString folder, main;
+    create("../escaped.tex");
+    QVERIFY(!Window::extractZip(zip, dir.path(), folder, main).isEmpty());
+    QVERIFY(!QFileInfo::exists(dir.filePath("escaped.tex")));
+    QVERIFY(QDir(dir.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    create("chapter/one.tex");
+    QCOMPARE(Window::extractZip(zip, dir.path(), folder, main), QString());
+    QCOMPARE(main, folder + "/main.tex");
+    QFile file(folder + "/chapter/one.tex");
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), "text");
 }
 
 void Tests::projectNavigation()

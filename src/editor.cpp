@@ -258,6 +258,21 @@ static QString maskedSource(const QString &text, bool keepComments = false)
     return out;
 }
 
+QString Editor::spellingText(const QString &text)
+{
+    QString source = maskedSource(text);
+    static const QRegularExpression skip(
+        R"(\\begin\{(equation\*?|align\*?|gather\*?|math|displaymath)\}[\s\S]*?\\end\{\1\}|\\(?:label|[a-zA-Z]*[rR]ef|[a-zA-Z]*[cC]ite[a-zA-Z]*|includegraphics|url|input|include|begin|end|usepackage|documentclass|bibliography|addbibresource)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\\\$|(\${1,2})(?:\\.|[^$\\])*?\2|\\[a-zA-Z@]+)");
+    const QString original = source;
+    for (auto it = skip.globalMatch(original); it.hasNext();)
+    {
+        auto m = it.next();
+        for (int i = m.capturedStart(); i < m.capturedEnd(); ++i)
+            if (original[i] != '\n') source[i] = ' ';
+    }
+    return source;
+}
+
 struct RefLocation { QString path; int line; };
 struct ProjectRefs
 {

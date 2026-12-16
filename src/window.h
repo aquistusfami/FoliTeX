@@ -148,6 +148,12 @@ private:
     void reloadSource(Editor *editor);
     void watchSource(const QString &path);
     bool isInAgentTerminal(QWidget *widget) const;
+    void importZip();
+    static QString extractZip(const QString &zip, const QString &parent, QString &folder, QString &main);
+    void checkSpelling();
+    void showHistory(bool agent);
+    static QStringList history(const QString &path);
+    bool checkpoint(const QString &path, const QString &text, const QString &kind);
     void refreshOutline();
     void searchProject(const QString &query, bool references);
     QString renameLabel(const QString &key, const QString &replacement);

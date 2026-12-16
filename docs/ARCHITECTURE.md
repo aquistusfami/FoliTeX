@@ -102,6 +102,18 @@ FoliTeX is a single Qt Widgets application. All logic lives in a static library,
   through the source watcher, which reloads open files undoably and tints the changed range
   (`Editor::markChanged`) until the next key press.
 
+## Document tools
+
+- In src/tools.cpp, libarchive streams ZIP entries into a new temporary directory.
+  Only a successful import keeps the directory. Links, traversal paths, duplicate
+  files and oversized archives fail before the workspace switches.
+- AgentPanel emits starting before launching a CLI or forwarding a prompt. The
+  window snapshots linked sources and records earlier versions on saves and
+  reloads. History is keyed by the SHA-256 of the absolute path. GNU diff compares
+  a snapshot with a temporary copy of the active buffer.
+- Editor::spellingText masks non-prose spans without changing UTF-16 offsets.
+  Hunspell suggestions are applied to the current buffer via QTextCursor.
+
 ## Settings
 
 `QSettings` under organisation `Folitex`, application `FoliTeX` (file

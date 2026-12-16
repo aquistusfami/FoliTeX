@@ -24,11 +24,11 @@ jobs:
             install: |
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential git cmake pkg-config \
-                qt6-base-dev qt6-svg-plugins libpoppler-qt6-dev latexmk texlive-latex-extra texlive-lang-other
+                qt6-base-dev qt6-svg-plugins libpoppler-qt6-dev libarchive-dev libhunspell-dev hunspell-en-us diffutils latexmk texlive-latex-extra texlive-lang-other
           - name: Arch Linux
             image: archlinux:latest
             install: |
-              pacman -Syu --noconfirm --needed base-devel git cmake qt6-base qt6-svg poppler-qt6 qtermwidget \
+              pacman -Syu --noconfirm --needed base-devel git cmake qt6-base qt6-svg poppler-qt6 libarchive hunspell hunspell-en_us diffutils qtermwidget \
                 texlive-bin texlive-binextra texlive-latexextra texlive-langother texlive-xetex texlive-fontsrecommended ttf-dejavu
     steps:
       # The same packages as the README, so CI also checks the install instructions.

@@ -25,6 +25,8 @@ public:
     QString directory() const { return m_directory(); }
     bool running() const { return !m_terminal.isNull(); }
     void refresh(); // re-scan PATH
+signals:
+    void starting();
 private:
     std::function<QString()> m_directory;
     QComboBox *m_agents;

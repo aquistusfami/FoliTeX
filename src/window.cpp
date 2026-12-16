@@ -62,6 +62,8 @@
 #include <signal.h>
 #endif
 
+static QString decodeSource(const QByteArray &bytes, QString &text);
+
 BuildRunner::BuildRunner(QObject *parent) : QObject(parent)
 {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
@@ -612,6 +614,7 @@ Window::Window() : m_runner(this)
         QSettings().setValue("workspace", m_workspace);
         addRecent(m_workspace);
     });
+    add("Import Overleaf ZIP…", {}, [this] { importZip(); });
     auto *recent = menu->addMenu("Open recent");
     recent->addAction("No recent files")->setEnabled(false);
     connect(recent, &QMenu::aboutToShow, this, [this, recent]
@@ -628,6 +631,16 @@ Window::Window() : m_runner(this)
         if (save(currentEditor()) && m_buildOnSaveAction->isChecked() && !m_runner.running()) build();
     });
     add("Save as…", QKeySequence::SaveAs, [this] { save(currentEditor(), true); });
+    add("Create checkpoint", QKeySequence("Ctrl+Alt+S"), [this]
+    {
+        auto *e = currentEditor();
+        if (!e) return;
+        QString path = e->property("path").toString();
+        if (path.isEmpty()) { keepStatus("Save the file before creating a checkpoint"); return; }
+        if (checkpoint(path, e->document()->toRawText().replace(QChar::ParagraphSeparator, '\n'), "Checkpoint"))
+            keepStatus("Checkpoint created");
+    });
+    add("Local history…", QKeySequence("Ctrl+Alt+H"), [this] { showHistory(false); });
     add("Close file", QKeySequence::Close, [this] { closeTab(m_tabs->currentIndex()); });
     menu->addSeparator();
     add("Settings…", QKeySequence("Ctrl+,"), [this] { showSettings(); });
@@ -647,6 +660,8 @@ Window::Window() : m_runner(this)
             editor->document()->blockCount(), 1, &ok);
         if (ok) editor->goToLine(line);
     });
+    add("Check spelling…", QKeySequence("F9"), [this] { checkSpelling(); });
+    add("Review agent changes…", QKeySequence("Ctrl+Alt+D"), [this] { showHistory(true); });
     add("Find in files…", QKeySequence("Ctrl+Alt+F"), [this]
     {
         if (!currentEditor()) return;
@@ -1411,6 +1426,18 @@ Window::Window() : m_runner(this)
         return path.isEmpty() ? QDir::homePath() : QFileInfo(BuildRunner::rootFile(path)).absolutePath();
     });
     m_panel->addTab(m_agent, "Agent");
+    connect(m_agent, &AgentPanel::starting, this, [this]
+    {
+        if (!currentEditor()) return;
+        for (const auto &file : currentEditor()->projectSources())
+        {
+            QFile source(file.path);
+            QString text;
+            if (source.open(QIODevice::ReadOnly) && decodeSource(source.readAll(), text).isEmpty()
+                && source.error() == QFile::NoError)
+                checkpoint(file.path, text.replace("\r\n", "\n").replace('\r', '\n'), "Agent");
+        }
+    });
     m_results = new QTreeWidget;
     m_results->setRootIsDecorated(false);
     m_results->setUniformRowHeights(true);
@@ -1724,6 +1751,7 @@ void Window::reloadSource(Editor *editor)
         keepStatus(name + " changed on disk, but has unsaved edits here; not reloaded.");
         return;
     }
+    checkpoint(path, current, "External");
     // Replace only the changed middle so the cursor, scroll position and undo history stay useful.
     qsizetype prefix = 0, suffix = 0;
     qsizetype limit = std::min(text.size(), current.size());
@@ -1741,7 +1769,7 @@ void Window::reloadSource(Editor *editor)
     editor->document()->setModified(false);
     editor->setProperty("conflict", false);
     setTabTitle(editor);
-    const QString reloaded = "Reloaded " + name + " (changed on disk) · Ctrl+Z to undo";
+    const QString reloaded = "Reloaded " + name + " (changed on disk) · Ctrl+Alt+D to review · Ctrl+Z to undo";
     keepStatus(reloaded);
     QTimer::singleShot(8000, this, [this, reloaded] { if (m_status->text() == reloaded) m_status->clear(); });
 }
@@ -2693,6 +2721,15 @@ bool Window::save(Editor *editor, bool saveAs)
     if (!ending.isEmpty() && ending != "\n") text.replace("\n", ending);
     QByteArray bytes = text.toUtf8();
     if (editor->property("bom").toBool()) bytes.prepend("\xef\xbb\xbf");
+    QFile previous(path);
+    if (previous.open(QIODevice::ReadOnly))
+    {
+        const QByteArray old = previous.readAll();
+        QString before;
+        if (previous.error() == QFile::NoError && old != bytes && decodeSource(old, before).isEmpty())
+            checkpoint(absolute, before.replace("\r\n", "\n").replace('\r', '\n'), "Save");
+        previous.close();
+    }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
     { QMessageBox::warning(this, "Cannot save", QString("%1 could not be saved: %2").arg(QDir::toNativeSeparators(path), file.errorString())); return false; }
