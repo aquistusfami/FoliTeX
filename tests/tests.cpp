@@ -360,7 +360,8 @@ void Tests::zotero()
     interact.stop();
     QVERIFY(request.startsWith("GET /api/users/0/items/top?"));
     QVERIFY(request.contains("Math%20%26%20logic"));
-    QVERIFY(request.contains("User-Agent: FoliTeX/"));
+    // Qt versions differ in HTTP field-name casing.
+    QVERIFY2(QString::fromLatin1(request).contains(QRegularExpression(R"(\r\n(?i:user-agent):\s*FoliTeX/)")), request.constData());
     QCOMPARE(w.currentEditor(), origin);
     QVERIFY(origin->toPlainText().contains("\\cite{new}"));
     QCOMPARE(w.insertCitation(bib, "@book{new,title={Math}}"), QString());
