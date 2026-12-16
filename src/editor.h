@@ -59,6 +59,8 @@ class Editor : public QTextEdit
     Q_OBJECT
 public:
     explicit Editor(QWidget *parent = nullptr);
+    bool typst() const { return document()->property("typst").toBool(); }
+    void setTypst(bool on);
     void goToLine(int line, int column = 0);
     // Inverse search: SyncTeX puts everything in a beamer frame on \end{frame}, so find the clicked
     // PDF word (scored by its neighbours) inside the frame around the line; falls back to the line.
@@ -87,7 +89,7 @@ public:
     void insertEnvironment();
     void closeEnvironment();
     static QString closingFor(const QString &textBefore);
-    static QList<OutlineEntry> outline(const QString &text);
+    static QList<OutlineEntry> outline(const QString &text, bool typst = false);
     void setWordWrap(bool on);
     static inline bool selectionBarEnabled = true; // View > Selection toolbar, shared by all editors
     // Build problems shown as squiggles with a tooltip: (1-based line, is error, message).

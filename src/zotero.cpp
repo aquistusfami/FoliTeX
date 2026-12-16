@@ -140,7 +140,7 @@ QString Window::insertCitation(const QString &file, const QString &bib)
         end.insertText((text.isEmpty() || text.endsWith('\n') ? "" : "\n") + bib + "\n");
     }
     else if (!text.contains(bib)) return "The key “" + key + "” already exists with different BibTeX. Check the existing entry before citing it.";
-    origin->insertPlainText("\\cite{" + key + "}");
+    origin->insertPlainText(origin->typst() ? "@" + key : "\\cite{" + key + "}");
     origin->setFocus();
     return {};
 }

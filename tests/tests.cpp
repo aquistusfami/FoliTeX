@@ -1,5 +1,6 @@
 #include "window.h"
 #include "gitpanel.h"
+#include "live.h"
 #include <QTcpServer>
 #include <QTcpSocket>
 #include "palette.h"
@@ -52,6 +53,8 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void typstDocument();
+    void liveEditing();
     void gitPanel();
     void zotero();
     void historyReview();
@@ -163,6 +166,100 @@ private slots:
 static void write(const QString &path, const QByteArray &text)
 {
     QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write(text), text.size());
+}
+
+void Tests::typstDocument()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("Ghi chú.typ");
+    write(path, "= Title\n== Nội dung\n$ x^2 $\n");
+    Window w;
+    QVERIFY(w.openSource(path));
+    auto *e = w.currentEditor();
+    QVERIFY(e->typst());
+    QCOMPARE(BuildRunner::rootFile(path), path);
+    QVERIFY(BuildRunner::pdfPath(path) != BuildRunner::pdfPath(dir.filePath("Ghi chú.tex")));
+    w.refreshOutline();
+    QCOMPARE(w.m_outline->topLevelItemCount(), 1);
+    QCOMPARE(w.m_outline->topLevelItem(0)->child(0)->text(0), "Nội dung");
+    e->toggleComment();
+    QVERIFY(e->toPlainText().startsWith("// = Title"));
+    e->toggleComment();
+    QVERIFY(e->toPlainText().startsWith("= Title"));
+    e->selectAll();
+    e->insertTemplate("\\textbf{•}");
+    QVERIFY(e->toPlainText().startsWith("*= Title"));
+    e->undo();
+    if (QStandardPaths::findExecutable("typst").isEmpty()) QSKIP("Typst not installed");
+    QSignalSpy built(&w, &Window::buildFinished);
+    w.build();
+    QTRY_COMPARE_WITH_TIMEOUT(built.size(), 1, 15000);
+    QVERIFY2(built.takeFirst().first().toBool(), qPrintable(w.m_log->toPlainText()));
+    QVERIFY(QFileInfo::exists(BuildRunner::pdfPath(path)));
+    e->moveCursor(QTextCursor::End);
+    e->insertPlainText("#missingvariable()");
+    w.build();
+    QTRY_COMPARE_WITH_TIMEOUT(built.size(), 1, 15000);
+    QVERIFY(!built.takeFirst().first().toBool());
+    QVERIFY2(!w.m_problems.isEmpty(), qPrintable(w.m_log->toPlainText()));
+    QCOMPARE(w.m_problems.first().line, 4);
+    QCOMPARE(w.m_problems.first().file, path);
+    QVERIFY(w.m_problems.first().error);
+}
+
+void Tests::liveEditing()
+{
+    QTemporaryDir dir;
+    const auto path = dir.filePath("paper.typ");
+    write(path, "Xin chào\n");
+    Window host, guest;
+    QVERIFY(host.openSource(path));
+    auto *a = host.currentEditor();
+    auto *untouched = guest.currentEditor();
+    untouched->insertPlainText("private");
+    QString code = host.m_live->host(a);
+    QVERIFY(!code.isEmpty());
+    QVERIFY(!guest.m_live->join("invalid"));
+    QString wrong = code;
+    wrong.back() = code.back() == '0' ? '1' : '0';
+    QVERIFY(guest.m_live->join(wrong));
+    QTRY_VERIFY(!guest.m_live->active());
+    QCOMPARE(guest.currentEditor(), untouched);
+    QVERIFY(host.m_live->active());
+    QVERIFY(guest.m_live->join(code));
+    QTRY_VERIFY(guest.m_live->editor());
+    auto *b = guest.currentEditor();
+    QVERIFY(b != untouched && b->typst());
+    QVERIFY(b->property("path").toString().isEmpty());
+    QCOMPARE(b->toPlainText(), a->toPlainText());
+    a->moveCursor(QTextCursor::Start);
+    a->insertPlainText("= ");
+    b->moveCursor(QTextCursor::End);
+    b->insertPlainText("Guest\n");
+    QTRY_COMPARE(b->toPlainText(), QString("= Xin chào\nGuest\n"));
+    QTRY_COMPARE(a->toPlainText(), b->toPlainText());
+    b->moveCursor(QTextCursor::End);
+    b->insertPlainText("Test");
+    QTRY_COMPARE(a->toPlainText(), b->toPlainText());
+    a->moveCursor(QTextCursor::End);
+    a->insertPlainText("123");
+    QTRY_COMPARE(b->toPlainText(), a->toPlainText());
+    QCOMPARE(untouched->toPlainText(), "private");
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("Xin chào\n"));
+    a->selectAll();
+    a->insertPlainText("Host version");
+    b->selectAll();
+    b->insertPlainText("Guest version");
+    QTRY_VERIFY(!host.m_live->active() && !guest.m_live->active());
+    QCOMPARE(a->toPlainText(), "Host version");
+    QCOMPARE(b->toPlainText(), "Guest version");
+    QVERIFY(a->document()->isModified());
+    QVERIFY(b->document()->isModified());
+    QVERIFY(!host.m_live->host(a).isEmpty());
+    host.m_live->stop();
+    QVERIFY(!host.m_live->active());
 }
 
 void Tests::gitPanel()

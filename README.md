@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/aquistusfami/FoliTeX/actions/workflows/ci.yml/badge.svg)](https://github.com/aquistusfami/FoliTeX/actions/workflows/ci.yml)
 
-A lean, native LaTeX editor with a built-in PDF viewer, written in C++20 with
+A lean, native LaTeX and Typst editor with a built-in PDF viewer, written in C++20 with
 Qt 6 Widgets and Poppler. It aims to start fast, stay light on memory, render PDFs
 sharply at any display scale and scroll smoothly — while covering the everyday
 LaTeX workflow: edit, build, preview, jump between source and PDF.
@@ -92,6 +92,29 @@ LaTeX workflow: edit, build, preview, jump between source and PDF.
   the wheel change slides, Esc ends.
 - Background rendering at the display's native pixel density with a bounded image
   cache; image-heavy pages render in a single Poppler call (≈7× faster than small tiles).
+
+**Typst**
+
+Install the optional `typst` CLI on your PATH. Open a `.typ` file or choose File → New Typst document.
+Use `=` headings for the outline, type `#` for snippets and press F5 to compile.
+FoliTeX builds the current file as the entry point and previews `.folitex-build/name.typ.pdf`.
+Save included files before building the entry point. Check Problems for compiler errors.
+SyncTeX and LaTeX project navigation are unavailable in Typst mode.
+
+**Live editing for two people (experimental)**
+
+Choose Share → Share current document, copy the one-time invite and give it privately
+to one trusted collaborator. In another FoliTeX window use Share → Join session.
+The guest receives the full text of this tab in a new unsaved document. Other tabs,
+project files and PDFs stay local. Review received changes before saving or building.
+Use Stop sharing to end the session. Each person keeps their own copy.
+
+Connections use IPv4 loopback. For a remote host, the guest can run
+`ssh -N -L 127.0.0.1:PORT:127.0.0.1:PORT user@host` before joining.
+Replace both occurrences of PORT with the number before the colon in the invite.
+Keep the tunnel open while editing. The app itself sends plaintext over loopback.
+The limit is 524,288 UTF-16 code units. Edits in separate ranges merge automatically.
+Overlapping replacements stop the session so you can reconcile the copies manually.
 
 **Git and Zotero**
 - View → Git opens the repository for the workspace, or the current file's folder if no workspace is open. Save before staging. Select a file to see its diff, stage or unstage the whole file, then commit all staged changes locally. A file can appear in both groups. Use Refresh after external Git operations. Git needs to be on PATH.

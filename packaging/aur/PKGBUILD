@@ -9,6 +9,7 @@ license=('GPL-3.0-only')
 depends=('gcc-libs' 'glibc' 'qt6-base' 'qt6-svg' 'poppler-qt6' 'libarchive' 'hunspell' 'diffutils' 'qtermwidget' 'texlive-bin' 'texlive-binextra')
 makedepends=('cmake')
 optdepends=('git: stage and commit from the Git panel'
+            'typst: compile Typst documents'
             'hunspell-en_us: US English spelling dictionary'
             'texlive-latexextra: commonly used LaTeX packages'
             'texlive-fontsrecommended: Latin Modern and other recommended fonts'

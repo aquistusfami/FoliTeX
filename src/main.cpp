@@ -191,7 +191,7 @@ int main(int argc, char **argv)
             for (const auto &key : former.allKeys()) settings.setValue(key, former.value(key));
         }
     QCommandLineParser parser;
-    parser.setApplicationDescription("Native minimal LaTeX editor and tiled PDF viewer");
+    parser.setApplicationDescription("Native LaTeX and Typst editor and tiled PDF viewer");
     parser.addHelpOption(); parser.addVersionOption();
     parser.addPositionalArgument("files", "TeX or PDF documents", "[files…]");
     QCommandLineOption quitAfter("quit-after", "Exit after N milliseconds (offscreen testing).", "milliseconds");

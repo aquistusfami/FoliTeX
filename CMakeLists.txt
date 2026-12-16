@@ -8,7 +8,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-qt6)
 pkg_check_modules(TOOLS REQUIRED IMPORTED_TARGET libarchive hunspell)
-add_library(folitex_lib src/gitpanel.cpp src/zotero.cpp src/tools.cpp src/palette.cpp src/editor.cpp src/completiondata.cpp src/pdfview.cpp src/window.cpp src/agent.cpp)
+add_library(folitex_lib src/live.cpp src/gitpanel.cpp src/zotero.cpp src/tools.cpp src/palette.cpp src/editor.cpp src/completiondata.cpp src/pdfview.cpp src/window.cpp src/agent.cpp)
 target_include_directories(folitex_lib PUBLIC src)
 target_link_libraries(folitex_lib PUBLIC Qt6::Widgets Qt6::Network PkgConfig::POPPLER PkgConfig::TOOLS)
 # Optional: embeds the Agent panel's terminal; without it the agent opens in an external terminal.

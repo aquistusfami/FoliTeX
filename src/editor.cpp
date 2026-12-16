@@ -333,6 +333,11 @@ static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &edito
 QList<ProjectSource> Editor::projectSources(bool *complete) const
 {
     const QString path = property("path").toString();
+    if (typst())
+    {
+        if (complete) *complete = true;
+        return {{path, toPlainText()}};
+    }
     const QString root = path.isEmpty() ? QString() : BuildRunner::rootFile(path);
     auto refs = root.isEmpty() ? ProjectRefs{} : projectRefs(root, window()->findChildren<Editor *>());
     if (complete) *complete = refs.complete && (path.isEmpty() || !root.isEmpty());
@@ -629,9 +634,28 @@ const Formats &formats()
 }
 }
 
+void Editor::setTypst(bool on)
+{
+    if (on == typst()) return;
+    document()->setProperty("typst", on);
+    document()->findChild<QSyntaxHighlighter *>()->rehighlight();
+}
+
 void LatexHighlighter::highlightBlock(const QString &text)
 {
     const Formats &f = formats();
+    if (document()->property("typst").toBool())
+    {
+        static const QRegularExpression token(
+            R"((//.*$)|(^=+\s+.*$)|("[^"]*")|(\$[^$]*\$)|(#[-\w]+)|(@[-\w:]+|<[-\w:]+))");
+        for (auto it = token.globalMatch(text); it.hasNext();)
+        {
+            auto m = it.next();
+            setFormat(m.capturedStart(), m.capturedLength(), m.hasCaptured(1) ? f.comment :
+                m.hasCaptured(2) ? f.heading : m.hasCaptured(4) ? f.math : m.hasCaptured(5) ? f.command : f.key);
+        }
+        return;
+    }
     int state = std::max(0, previousBlockState());
     int depth = state & 0xFF, mode = (state >> 8) & 0xF, environment = (state >> 12) & 0xFF;
     // A blank line ends inline math (as in TeX) and resets bracket depth, so one stray $ or { only
@@ -939,6 +963,16 @@ void Editor::complete(const QString &text)
 
 void Editor::insertTemplate(QString text)
 {
+    if (typst())
+    {
+        static const QHash<QString, QString> templates{
+            {"\\textbf{•}", "*•*"}, {"\\textit{•}", "_•_"}, {"\\emph{•}", "_•_"},
+            {"\\underline{•}", "#underline[•]"}, {"\\texttt{•}", "`•`"}, {"\\textsc{•}", "#smallcaps[•]"},
+            {"\\\\\n", "\\ \n"}, {"\\[\n•\n\\]", "$ • $"}, {"\\begin{equation}\n•\n\\end{equation}", "$ • $"},
+            {"_{•}", "_(•)"}, {"^{•}", "^(•)"}, {"\\frac{•}{•}", "frac(•, •)"},
+            {"\\dfrac{•}{•}", "frac(•, •)"}, {"\\sqrt{•}", "sqrt(•)"}, {"\\item ", "- "}};
+        text = templates.value(text, text);
+    }
     auto cursor = textCursor();
     QString selected = cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
     QString line = document()->findBlock(cursor.selectionStart()).text();
@@ -1088,7 +1122,17 @@ void Editor::updateCompletion(bool request)
             all += curatedPackages().contains(name) ? curatedPackages().value(name).*list : scannedPackage(name).*list;
         return all;
     };
-    if ((match = environment.match(before)).hasMatch())
+    if (typst())
+    {
+        static const QRegularExpression code(R"(#[-\w]*$)");
+        match = code.match(before);
+        if (!match.hasMatch() && !(request && before.isEmpty())) { m_completion->popup()->hide(); return; }
+        m_context = Context::Command;
+        words = {"#let • = •", "#set text(lang: \"•\")", "#set page(•)", "#show •: •", "#import \"•\": *",
+                 "#include \"•\"", "#image(\"•\")", "#figure(•, caption: [•])", "#table(columns: •, •)",
+                 "#heading[•]", "#link(\"•\")[•]", "#bibliography(\"•\")", "#align(center)[•]", "#pagebreak()"};
+    }
+    else if ((match = environment.match(before)).hasMatch())
     {
         m_context = Context::Environment;
         words = builtinEnvironments + collect(&Editor::m_environments) + packageWords(&PackageWords::environments);
@@ -1796,6 +1840,7 @@ static QPixmap previewPixmap(const QString &path, double scale, double dpr)
 
 QPixmap Editor::preview(int position)
 {
+    if (typst()) return {};
     QString formula = mathAt(position);
     QString image = formula.isEmpty() ? imageAt(position) : QString();
     if (formula.isEmpty() && image.isEmpty()) return {};
@@ -1888,8 +1933,21 @@ void Editor::renderPreview(const QString &key, const QString &source, const QStr
     });
 }
 
-QList<OutlineEntry> Editor::outline(const QString &text)
+QList<OutlineEntry> Editor::outline(const QString &text, bool typst)
 {
+    if (typst)
+    {
+        QList<OutlineEntry> result;
+        static const QRegularExpression heading(R"(^(=+)\s+(.+))");
+        int line = 0;
+        for (auto row : QStringView(text).split('\n'))
+        {
+            ++line;
+            auto m = heading.matchView(row);
+            if (m.hasMatch()) result.append({OutlineEntry::Section, int(m.capturedLength(1)), line, m.captured(2).trimmed()});
+        }
+        return result;
+    }
     static const QStringList levels = {"part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"};
     static const QRegularExpression command(
         R"(\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph|label|input|include|subfile|todo)\b\*?\s*(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\})");
@@ -2201,6 +2259,7 @@ int Editor::lineNumber() const { return textCursor().blockNumber() + 1; }
 
 void Editor::toggleComment()
 {
+    const QString marker = typst() ? "//" : "%";
     auto cursor = textCursor();
     int start = cursor.selectionStart(), end = cursor.selectionEnd();
     auto first = document()->findBlock(start);
@@ -2209,14 +2268,15 @@ void Editor::toggleComment()
     bool remove = true;
     for (auto block = first; block.isValid(); block = block.next())
     {
-        if (!block.text().startsWith('%')) remove = false;
+        if (!block.text().startsWith(marker)) remove = false;
         if (block == last) break;
     }
     cursor.beginEditBlock();
     for (auto block = first; block.isValid(); block = block.next())
     {
         QTextCursor line(block);
-        if (remove) line.deleteChar(); else line.insertText("% ");
+        if (remove) { for (int i = 0; i < marker.size(); ++i) line.deleteChar(); }
+        else line.insertText(marker + " ");
         if (remove && block.text().startsWith(' ')) line.deleteChar();
         if (block == last) break;
     }

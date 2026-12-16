@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Typst editing, heading outline, PDF builds and compiler diagnostics.
+- Experimental two-person live editing of a single tab over loopback or an SSH tunnel.
 - Git panel for inspecting diffs, staging files and committing locally (Ctrl+Alt+G).
 - Search the local Zotero library and insert a BibTeX citation (Ctrl+Alt+C).
 - Experimental Windows and macOS build jobs, a macOS app bundle and Terminal launcher.

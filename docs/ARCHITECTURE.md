@@ -102,6 +102,20 @@ FoliTeX is a single Qt Widgets application. All logic lives in a static library,
   through the source watcher, which reloads open files undoably and tints the changed range
   (`Editor::markChanged`) until the next key press.
 
+## Typst and live editing
+
+A `.typ` path selects Typst mode on the editor document and makes that file the
+build root. BuildRunner invokes `typst compile` with short diagnostics. Window
+maps these to Problems and reuses the PDF viewer without requesting SyncTeX.
+
+`LiveSession` in `src/live.*` binds one editor per window to a loopback TCP peer.
+A single-use token gates the initial snapshot. Newline-delimited JSON carries
+text and the initial language flag. The host serializes synchronization rounds.
+Each peer compares its text to the last agreed snapshot, treating all changes
+since then as one range. Intersecting replacements stop the session. The host
+also reconciles edits made during the round. QTextCursor applies remote changes
+as undoable edits without invoking file I/O.
+
 ## Document tools
 
 - GitPanel uses asynchronous Git subprocesses, null-delimited porcelain status

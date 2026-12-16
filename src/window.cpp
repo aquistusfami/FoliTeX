@@ -1,6 +1,7 @@
 #include "window.h"
 #include "agent.h"
 #include "gitpanel.h"
+#include "live.h"
 #include "palette.h"
 #include <QApplication>
 #include <QFileDialog>
@@ -65,6 +66,11 @@
 
 static QString decodeSource(const QByteArray &bytes, QString &text);
 
+static bool isTypst(const QString &path)
+{
+    return path.endsWith(".typ", Qt::CaseInsensitive);
+}
+
 BuildRunner::BuildRunner(QObject *parent) : QObject(parent)
 {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
@@ -81,7 +87,7 @@ BuildRunner::BuildRunner(QObject *parent) : QObject(parent)
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error)
     {
         if (error != QProcess::FailedToStart) return;
-        emit output("Cannot start latexmk: " + m_process.errorString());
+        emit output("Cannot start " + m_process.program() + ": " + m_process.errorString());
         emit finished(false, m_pdf);
     });
 }
@@ -126,6 +132,7 @@ BuildRunner::~BuildRunner()
 QString BuildRunner::rootFile(const QString &source)
 {
     QString root = QFileInfo(source).absoluteFilePath();
+    if (isTypst(root)) return QFileInfo(root).isFile() ? root : QString();
     QSet<QString> visited;
     for (int depth = 0; depth < 12; ++depth)
     {
@@ -221,7 +228,7 @@ QString BuildRunner::includingFile(const QString &path)
 QString BuildRunner::pdfPath(const QString &source)
 {
     QFileInfo info(source);
-    return info.absolutePath() + "/.folitex-build/" + info.completeBaseName() + ".pdf";
+    return info.absolutePath() + "/.folitex-build/" + (isTypst(source) ? info.fileName() : info.completeBaseName()) + ".pdf";
 }
 
 QList<Problem> BuildRunner::parseLog(const QString &log, const QString &directory)
@@ -364,6 +371,14 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     QDir projectDir(QFileInfo(root).absolutePath());
     QDir buildDir(projectDir.filePath(".folitex-build"));
     buildDir.mkpath(".");
+    if (isTypst(root))
+    {
+        QString compiler = QStandardPaths::findExecutable("typst");
+        if (compiler.isEmpty()) compiler = QStandardPaths::findExecutable("typst", {QDir::homePath() + "/.local/bin"});
+        m_process.start(compiler.isEmpty() ? "typst" : compiler,
+            {"compile", "--diagnostic-format", "short", "./" + QFileInfo(root).fileName(), m_pdf});
+        return true;
+    }
     prepareBuildSubdirs(root, projectDir, buildDir);
     // Unwrapped log lines (TeX folds at 79 characters by default), so messages parse whole.
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -455,7 +470,7 @@ static QIcon fileIcon(const QString &fileName)
     static const char *image = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 11.5l3-3.5 2.2 2.3 1.6-1.5 2.2 2.7z" fill="currentColor"/></svg>)";
     static const char *other = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 5h9M3.5 8h9M3.5 11h6"/></svg>)";
     static const QHash<QString, std::pair<const char *, const char *>> kinds = {
-        {"tex", {tex, "#8DC149"}}, {"ltx", {tex, "#8DC149"}}, {"bib", {bib, "#CBCB41"}},
+        {"tex", {tex, "#8DC149"}}, {"ltx", {tex, "#8DC149"}}, {"typ", {tex, "#79BFD6"}}, {"bib", {bib, "#CBCB41"}},
         {"sty", {style, "#A074C4"}}, {"cls", {style, "#A074C4"}}, {"pdf", {pdf, "#CC3E44"}},
         {"png", {image, "#A074C4"}}, {"jpg", {image, "#A074C4"}}, {"jpeg", {image, "#A074C4"}}, {"svg", {image, "#A074C4"}}};
     auto [svg, color] = kinds.value(suffix, {other, "#899391"});
@@ -578,6 +593,13 @@ Window::Window() : m_runner(this)
         m_find->selectAll();
     };
     add("New document", QKeySequence::New, [this] { newDocument(); });
+    add("New Typst document", {}, [this]
+    {
+        auto *editor = newDocument();
+        editor->setTypst(true);
+        editor->insertPlainText("= Title\n\n");
+        setTabTitle(editor);
+    });
     auto *templates = m_templatesMenu = menu->addMenu("New from template");
     connect(templates, &QMenu::aboutToShow, this, [this, templates]
     {
@@ -602,7 +624,7 @@ Window::Window() : m_runner(this)
     templates->addAction("Article")->setVisible(false); // a submenu with no actions never opens
     add("Open file…", QKeySequence::Open, [this]
     {
-        QString path = QFileDialog::getOpenFileName(this, "Open document", m_workspace, "TeX / PDF (*.tex *.bib *.sty *.cls *.pdf);;All files (*)");
+        QString path = QFileDialog::getOpenFileName(this, "Open document", m_workspace, "TeX / Typst / PDF (*.tex *.typ *.bib *.sty *.cls *.pdf);;All files (*)");
         if (path.isEmpty()) return;
         if (path.endsWith(".pdf", Qt::CaseInsensitive)) openPdf(path); else openSource(path);
     });
@@ -834,11 +856,50 @@ Window::Window() : m_runner(this)
     menu->addSeparator();
     add("Next tab", QKeySequence("Ctrl+PgDown"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count()); });
     add("Previous tab", QKeySequence("Ctrl+PgUp"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count()); });
+    m_live = new LiveSession(this);
+    auto *liveMenu = menu = menuBar->addMenu("&Share");
+    auto *host = add("Share current document…", {}, [this]
+    {
+        const QString code = m_live->host(currentEditor());
+        if (code.isEmpty()) { keepStatus("Cannot start sharing · Limit 512 Ki characters"); return; }
+        QMessageBox invite(QMessageBox::Information, "Share one document",
+            "Anyone with this code and local access can read and edit this tab. Invite only someone you trust.\n\n"
+            + code + "\n\nFor another computer, forward port " + code.section(':', 0, 0)
+            + " over SSH. Closing this dialog leaves sharing active.", QMessageBox::Close, this);
+        invite.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        auto *copy = invite.addButton("Copy invite", QMessageBox::ActionRole);
+        invite.exec();
+        if (invite.clickedButton() == copy && m_live->active()) QApplication::clipboard()->setText(code);
+    });
+    auto *join = add("Join session…", {}, [this]
+    {
+        QString code = QInputDialog::getText(this, "Join session", "One-time code from a trusted host (local or SSH tunnel):");
+        if (!code.isEmpty() && !m_live->join(code)) keepStatus("Invalid invitation code");
+    });
+    auto *stop = add("Stop sharing", {}, [this] { m_live->stop(); });
+    stop->setEnabled(false);
+    connect(m_live, &LiveSession::incoming, this, [this](const QString &text, bool typst)
+    {
+        auto *editor = newDocument(text);
+        editor->setTypst(typst);
+        editor->document()->setModified(true);
+        m_live->attach(editor);
+    });
+    connect(m_live, &LiveSession::changed, this, [this, liveMenu, host, join, stop](const QString &message)
+    {
+        const bool active = m_live->active();
+        liveMenu->setTitle(active ? "● Live" : "&Share");
+        host->setEnabled(!active);
+        join->setEnabled(!active);
+        stop->setEnabled(active);
+        for (int i = 0; i < m_tabs->count(); ++i) setTabTitle(qobject_cast<Editor *>(m_tabs->widget(i)));
+        keepStatus(message);
+    });
     menu = menuBar->addMenu("&Help");
     add("Keyboard shortcuts", QKeySequence(), [this] { showPalette(false); }); // the palette lists every command with its key
     add("About FoliTeX", QKeySequence(), [this]
     {
-        QMessageBox::about(this, "About FoliTeX", QString("FoliTeX %1\n\nA lean LaTeX editor with a built-in PDF viewer.\nBuilds run latexmk from the installed TeX distribution.").arg(QApplication::applicationVersion()));
+        QMessageBox::about(this, "About FoliTeX", QString("FoliTeX %1\n\nA LaTeX and Typst editor with a built-in PDF viewer.\nBuilds use latexmk or typst.").arg(QApplication::applicationVersion()));
     });
     bar->addWidget(menuBar);
     bar->addStretch();
@@ -1130,6 +1191,9 @@ Window::Window() : m_runner(this)
     cornerLayout->setContentsMargins(0, 0, 8, 6);
     cornerLayout->setSpacing(6);
     cornerLayout->addWidget(m_engine);
+    m_typstLabel = new QLabel("Typst");
+    m_typstLabel->hide();
+    cornerLayout->addWidget(m_typstLabel);
     cornerLayout->addWidget(m_build);
     m_tabs->setCornerWidget(buildCorner, Qt::TopRightCorner);
     auto *navCorner = new QWidget;
@@ -1164,7 +1228,7 @@ Window::Window() : m_runner(this)
     static FileIconProvider iconProvider;
     m_fileModel->setIconProvider(&iconProvider);
     m_fileModel->setFilter(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot); // no QDir::Hidden: hides .folitex-build
-    m_fileModel->setNameFilters({"*.tex", "*.bib", "*.sty", "*.cls", "*.pdf", "*.png", "*.jpg", "*.jpeg", "*.svg", "*.eps",
+    m_fileModel->setNameFilters({"*.tex", "*.typ", "*.bib", "*.sty", "*.cls", "*.pdf", "*.png", "*.jpg", "*.jpeg", "*.svg", "*.eps",
         "*.txt", "*.md"});
     m_fileModel->setReadOnly(false); // inline rename (F2)
     connect(m_fileModel, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex &parent, int first, int last)
@@ -1589,7 +1653,18 @@ Window::Window() : m_runner(this)
         QList<Problem> problems;
         QString directory = QFileInfo(QFileInfo(pdf).absolutePath()).absolutePath();
         QFile log(QFileInfo(pdf).absolutePath() + '/' + QFileInfo(pdf).completeBaseName() + ".log");
-        if (!pdf.isEmpty() && log.open(QIODevice::ReadOnly))
+        if (isTypst(m_lastRoot))
+        {
+            static const QRegularExpression diagnostic(R"(^(.+?):(\d+):\d+: (error|warning): (.+)$)",
+                QRegularExpression::MultilineOption);
+            for (auto it = diagnostic.globalMatch(m_log->toPlainText()); it.hasNext();)
+            {
+                const auto m = it.next();
+                problems.append({QDir::cleanPath(QDir(directory).absoluteFilePath(m.captured(1))),
+                    m.captured(2).toInt(), m.captured(3) == "error", m.captured(4)});
+            }
+        }
+        else if (!pdf.isEmpty() && log.open(QIODevice::ReadOnly))
             problems = BuildRunner::parseLog(QString::fromUtf8(log.readAll()), directory);
         setProblems(problems, directory, success);
         styleProblemCounters(m_errorCount, m_warningCount, true);
@@ -1605,8 +1680,8 @@ Window::Window() : m_runner(this)
         const QFileInfo pdfInfo(pdf);
         const bool rewritten = pdfInfo.exists()
             && (!m_buildPdfExisted || pdfInfo.lastModified() != m_buildPdfMtime || pdfInfo.size() != m_buildPdfSize);
-        m_pendingSyncAfterBuild = success && syncAfterBuild();
-        if (success || (pdfInfo.exists() && (m_pdf->path().isEmpty() || rewritten)))
+        m_pendingSyncAfterBuild = success && !isTypst(m_lastRoot) && syncAfterBuild();
+        if (success || (!isTypst(m_lastRoot) && pdfInfo.exists() && (m_pdf->path().isEmpty() || rewritten)))
             openPdf(pdf);
         else if (!success && !m_pdf->path().isEmpty() && m_pdfPages > 0)
         {
@@ -1856,7 +1931,7 @@ void Window::searchProject(const QString &query, bool references)
     QHash<QString, QString> open;
     for (auto *editor : findChildren<Editor *>()) open.insert(editor->property("path").toString(), editor->toPlainText());
     auto it = std::make_shared<QDirIterator>(m_workspace,
-        QStringList{"*.tex", "*.bib", "*.sty", "*.cls", "*.ltx", "*.tikz", "*.md", "*.txt"},
+        QStringList{"*.tex", "*.typ", "*.bib", "*.sty", "*.cls", "*.ltx", "*.tikz", "*.md", "*.txt"},
         QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
     m_results->setHeaderLabel("Searching…");
     m_searchTimer = new QTimer(this);
@@ -1959,7 +2034,7 @@ void Window::refreshOutline()
             group->setData(0, Qt::UserRole + 1, -1);
         }
         QList<QPair<int, QTreeWidgetItem *>> parents;
-        for (const auto &entry : Editor::outline(file.text))
+        for (const auto &entry : Editor::outline(file.text, editor->typst()))
         {
             if (entry.kind == OutlineEntry::Section)
                 while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
@@ -2227,7 +2302,7 @@ void Window::showPalette(bool files)
     }
     auto *editor = currentEditor();
     if (editor)
-        for (const auto &entry : Editor::outline(editor->toPlainText()))
+        for (const auto &entry : Editor::outline(editor->toPlainText(), editor->typst()))
             if (entry.kind == OutlineEntry::Section && !entry.title.isEmpty())
                 items.append({entry.title, "Section", QString("line %1").arg(entry.line),
                               [editor, line = entry.line] { if (editor) editor->goToLine(line); }});
@@ -2246,7 +2321,7 @@ void Window::showPalette(bool files)
             addFile(path, QFileInfo(path).fileName(), "Open");
     if (!m_workspace.isEmpty())
     {
-        static const QStringList suffixes = {"tex", "ltx", "bib", "sty", "cls", "bst", "dtx", "md", "txt", "pdf"};
+        static const QStringList suffixes = {"tex", "ltx", "typ", "bib", "sty", "cls", "bst", "dtx", "md", "txt", "pdf"};
         const QDir base(m_workspace);
         int count = 0;
         for (QDirIterator it(m_workspace, QDir::Files, QDirIterator::Subdirectories); it.hasNext() && count < 5000;)
@@ -2349,7 +2424,9 @@ void Window::keepStatus(const QString &text)
 void Window::setTabTitle(Editor *editor)
 {
     QString path = editor->property("path").toString();
-    QString name = path.isEmpty() ? "Untitled" : QFileInfo(path).fileName();
+    if (!path.isEmpty()) editor->setTypst(isTypst(path));
+    QString name = path.isEmpty() ? (editor->typst() ? "Untitled.typ" : "Untitled") : QFileInfo(path).fileName();
+    if (m_live->editor() == editor) name += " · Live";
     int index = m_tabs->indexOf(editor);
     if (index >= 0)
     {
@@ -2363,6 +2440,8 @@ void Window::setTabTitle(Editor *editor)
     updateTabButtons();
     updateTabHints();
     if (editor != currentEditor()) return;
+    m_engine->setVisible(!editor->typst());
+    m_typstLabel->setVisible(editor->typst());
     setWindowTitle((editor->document()->isModified() ? "● " : "") + name + (m_workspace.isEmpty() ? "" : " — " + QFileInfo(m_workspace).fileName()) + " — FoliTeX");
     if (!m_workspace.isEmpty() && !path.isEmpty()) m_files->setCurrentIndex(m_fileModel->index(path));
 }
@@ -2383,8 +2462,9 @@ bool Window::openSource(const QString &path)
     QString text, error = decodeSource(bytes, text);
     if (!error.isEmpty()) { m_status->setText(error); return false; }
     auto *editor = currentEditor();
-    if (!editor || !editor->toPlainText().isEmpty() || !editor->property("path").toString().isEmpty() || editor->document()->isModified())
+    if (!editor || editor == m_live->editor() || !editor->toPlainText().isEmpty() || !editor->property("path").toString().isEmpty() || editor->document()->isModified())
         editor = newDocument();
+    editor->setTypst(isTypst(absolute));
     editor->setPlainText(text);
     editor->setProperty("bom", bytes.startsWith("\xef\xbb\xbf"));
     editor->setProperty("lineEnding", lineEndingOf(bytes));
@@ -2668,6 +2748,7 @@ void Window::countWords()
     auto *editor = currentEditor();
     QString path = editor ? editor->property("path").toString() : QString();
     if (path.isEmpty()) { m_status->setText("Save the document to count its words."); return; }
+    if (isTypst(path)) { keepStatus("TeX word count is unavailable for Typst"); return; }
     QString root = BuildRunner::rootFile(path);
     auto *process = new QProcess(this);
     process->setWorkingDirectory(QFileInfo(root).absolutePath());
@@ -2692,8 +2773,9 @@ void Window::cleanAuxFiles()
     auto *editor = currentEditor();
     const QString path = editor ? editor->property("path").toString() : QString();
     QString root = path.isEmpty() ? m_lastRoot : BuildRunner::rootFile(path);
-    if (!root.isEmpty() && !QStringList{"tex", "ltx"}.contains(QFileInfo(root).suffix().toLower()))
+    if (!root.isEmpty() && !QStringList{"tex", "ltx", "typ"}.contains(QFileInfo(root).suffix().toLower()))
         root = m_lastRoot;
+    if (isTypst(root)) { keepStatus("Typst produces no auxiliary files"); return; }
     if (root.isEmpty()) { m_status->setText("Open or save a document to clean its auxiliary files."); return; }
     auto *process = new QProcess(this);
     process->setWorkingDirectory(QFileInfo(root).absolutePath());
@@ -2719,7 +2801,12 @@ bool Window::save(Editor *editor, bool saveAs)
     QString current = editor->property("path").toString();
     QString path = current;
     if (saveAs || path.isEmpty())
-        path = QFileDialog::getSaveFileName(this, "Save TeX", current.isEmpty() ? m_workspace : current, "TeX (*.tex);;All files (*)");
+    {
+        QString filter = editor->typst() ? "Typst (*.typ)" : "TeX (*.tex)";
+        path = QFileDialog::getSaveFileName(this, "Save document", current.isEmpty() ? m_workspace : current,
+            "TeX (*.tex);;Typst (*.typ);;All files (*)", &filter);
+        if (!path.isEmpty() && QFileInfo(path).suffix().isEmpty() && filter == "Typst (*.typ)") path += ".typ";
+    }
     if (path.isEmpty()) return false;
     const QString absolute = QFileInfo(path).absoluteFilePath();
     const QString canonical = QFileInfo(path).canonicalFilePath();
@@ -2788,6 +2875,7 @@ void Window::closeTab(int index)
 {
     auto *editor = qobject_cast<Editor *>(m_tabs->widget(index));
     if (!editor || !mayClose(editor)) return;
+    if (editor == m_live->editor()) m_live->stop();
     m_tabs->removeTab(index); editor->deleteLater();
     QString path = editor->property("path").toString();
     if (!path.isEmpty())
@@ -2826,7 +2914,7 @@ void Window::build()
     QString source = editor->property("path").toString();
     QString root = BuildRunner::rootFile(source);
     // A .bib, .sty or other non-TeX file builds the document built last, never itself.
-    if (!root.isEmpty() && !QStringList{"tex", "ltx"}.contains(QFileInfo(root).suffix().toLower()))
+    if (!root.isEmpty() && !QStringList{"tex", "ltx", "typ"}.contains(QFileInfo(root).suffix().toLower()))
     {
         if (m_lastRoot.isEmpty()) { m_status->setText("Open the main .tex file and press F5 to build."); return; }
         source = root = m_lastRoot;
@@ -2848,7 +2936,7 @@ void Window::build()
     m_buildPdfMtime = m_buildPdfExisted ? pdfInfo.lastModified() : QDateTime();
     m_buildPdfSize = m_buildPdfExisted ? pdfInfo.size() : -1;
     const QString magic = root.isEmpty() ? QString() : BuildRunner::magicProgram(root);
-    m_buildLabel = magic.isEmpty() ? QString("Building…") : QString("Building with %1 (magic comment)…").arg(magic);
+    m_buildLabel = isTypst(root) ? QString("Building with Typst…") : magic.isEmpty() ? QString("Building…") : QString("Building with %1 (magic comment)…").arg(magic);
     m_buildElapsed.start();
     m_status->setStyleSheet({});
     m_status->setText(m_buildLabel); m_build->setIcon(m_stopIcon); m_build->setText("Stop"); m_build->setToolTip("Stop build · F5");
@@ -2913,6 +3001,7 @@ void Window::forwardSync()
     auto *editor = currentEditor();
     if (!editor || editor->property("path").toString().isEmpty() || m_pdf->path().isEmpty()) return;
     const QString root = BuildRunner::rootFile(editor->property("path").toString());
+    if (isTypst(root)) { keepStatus("SyncTeX is unavailable for Typst"); return; }
     const QString expected = root.isEmpty() ? QString() : BuildRunner::pdfPath(root);
     if (expected.isEmpty() || QFileInfo(m_pdf->path()) != QFileInfo(expected))
     {
@@ -2933,6 +3022,7 @@ void Window::forwardSync()
 
 void Window::inverseSync(int page, double x, double y, const QStringList &words, int clicked)
 {
+    if (m_pdf->path().endsWith(".typ.pdf", Qt::CaseInsensitive)) { keepStatus("SyncTeX is unavailable for Typst"); return; }
     QString position = QString::number(page) + ':' + QString::number(x) + ':' + QString::number(y) + ':' + m_pdf->path();
     syncProcess({"edit", "-o", position}, [this, words, clicked](const QString &text)
     {
@@ -3058,6 +3148,8 @@ void Window::updateTabHints()
 // otherwise reach eventFilter, which uses those children.
 Window::~Window()
 {
+    m_live->disconnect(this);
+    m_live->stop();
     qApp->removeEventFilter(this);
     if (m_syncProcess)
     {
@@ -3192,6 +3284,11 @@ void Window::fixWithAgent(int index)
     const Problem &problem = m_problems[index];
     const QString file = QDir(m_agent->directory()).relativeFilePath(problem.file);
     const QString root = m_lastRoot.isEmpty() ? problem.file : m_lastRoot;
+    if (isTypst(root))
+    {
+        askAgent(QString("Fix this Typst issue at %1:%2: %3").arg(file).arg(problem.line).arg(problem.message));
+        return;
+    }
     QString flag = m_engine->currentText() == "LuaLaTeX" ? "-lualatex" : m_engine->currentText() == "XeLaTeX" ? "-xelatex" : "-pdf";
     // -cd: the output folder is the one FoliTeX builds into and watches, next to the root file.
     askAgent(QString("Fix this LaTeX %1 at %2%3: '%4'. To check, compile with: latexmk -cd %5 -synctex=1 -interaction=nonstopmode -outdir=.folitex-build %6")

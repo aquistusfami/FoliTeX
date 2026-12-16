@@ -200,6 +200,7 @@ private:
     qint64 m_buildPdfSize = -1;
     QDateTime m_problemsTime; // when m_problems were read
     QComboBox *m_engine;
+    QLabel *m_typstLabel;
     QPushButton *m_build;
     QToolButton *m_darkButton;
     QIcon m_runIcon;
@@ -238,6 +239,7 @@ private:
     bool m_pdfStale = false;
     class QSpinBox *m_zoomBox;
     double m_pdfScale = 0;
+    class LiveSession *m_live;
     QMenu *m_templatesMenu;
     QPointer<QWidget> m_welcome; // start actions over an empty Untitled tab
     void updateWelcome();

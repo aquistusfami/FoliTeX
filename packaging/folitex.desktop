@@ -8,5 +8,5 @@ Icon=folitex
 Terminal=false
 Categories=Office;Publishing;TextEditor;
 MimeType=text/x-tex;
-Keywords=LaTeX;TeX;editor;PDF;
+Keywords=LaTeX;TeX;Typst;editor;PDF;
 StartupWMClass=folitex
