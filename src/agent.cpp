@@ -1,8 +1,10 @@
 #include "agent.h"
 #include "editor.h"
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QFontDatabase>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
@@ -174,15 +176,27 @@ void AgentPanel::openExternal(const QString &prompt)
 #endif
 #ifdef Q_OS_WIN
     // A console program started detached from a GUI app gets its own console window.
-    // npm installs .cmd shims, which only cmd.exe runs.
-    QStringList arguments = this->command(prompt);
-    QString launcher = exe;
-    if (exe.endsWith(".cmd", Qt::CaseInsensitive) || exe.endsWith(".bat", Qt::CaseInsensitive))
+    QProcess process;
+    process.setWorkingDirectory(m_directory());
+    process.setProgram(exe);
+    process.setArguments(command(prompt));
+    // npm installs .cmd shims, which only cmd.exe runs. It would parse a prompt as commands, and prompts
+    // quote the document, so the user pastes the prompt instead.
+    const bool shim = exe.endsWith(".cmd", Qt::CaseInsensitive) || exe.endsWith(".bat", Qt::CaseInsensitive);
+    if (shim)
     {
-        arguments = QStringList{"/c", exe} + arguments;
-        launcher = "cmd.exe";
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("NoDefaultCurrentDirectoryInExePath", "1"); // the shim's bare "node" must not come from the project
+        process.setProcessEnvironment(env);
+        process.setProgram(qEnvironmentVariable("ComSpec", "C:/Windows/System32/cmd.exe"));
+        process.setArguments({"/c", exe});
     }
-    if (!QProcess::startDetached(launcher, arguments, m_directory())) m_hint->setText("Could not start " + exe + ".");
+    if (!process.startDetached()) m_hint->setText("Could not start " + exe + ".");
+    else if (shim && !prompt.isEmpty())
+    {
+        QGuiApplication::clipboard()->setText(prompt);
+        m_hint->setText("The prompt is on the clipboard. Paste it into the agent's window.");
+    }
     return;
 #endif
     QStringList command = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));

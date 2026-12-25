@@ -17,6 +17,12 @@ bool lightTheme();
 QColor themeColor(const QString &dark);
 QString themed(QString text); // every mapped #RRGGBB in a style sheet or SVG
 
+// What to pass QProcess for a tool on PATH: Windows would try a bare name in the current folder before PATH.
+QString findProgram(const QString &name);
+// True if a path named by document text leaves for a network server that fromFile is not on.
+// Windows opens //server paths over SMB and may send the user's credentials with the request.
+bool leavesServer(const QString &path, const QString &fromFile);
+
 class SmoothScroll : public QObject
 {
     Q_OBJECT

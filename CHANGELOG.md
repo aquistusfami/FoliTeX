@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Security
+- The Git panel asks once per repository before it runs Git, which can start programs
+  named in the repository's settings. ZIP import leaves out `.git`.
+- Windows: tools such as `latexmk`, `git` and `kpsewhich` are no longer looked up in the
+  current folder.
+- Windows: a prompt for an agent installed as a `.cmd` file goes to the clipboard instead
+  of through `cmd.exe`.
+- Paths in a document no longer make FoliTeX contact another network server when the file
+  is opened.
+
 ## 0.10.0 — 2026-12-16
 
 Edit LaTeX projects across files, compile Typst alongside LaTeX and review changes before saving.

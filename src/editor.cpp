@@ -16,6 +16,7 @@
 #include <QDateTime>
 #include <QHash>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QPainter>
 #include <future>
 #include <QCryptographicHash>
@@ -127,6 +128,32 @@ static const QStringList builtinEnvironments = {
     "subfigure{•}", "lstlisting", "minted{•}", "titlepage"
 };
 
+QString findProgram(const QString &name)
+{
+#ifdef Q_OS_WIN
+    // Windows' own order without the current folder: beside the app, then PATH. A missing tool gives
+    // a path that does not exist, so starting it fails instead of searching again.
+    const QString folder = QCoreApplication::applicationDirPath();
+    QString path = QStandardPaths::findExecutable(name, {folder});
+    if (path.isEmpty()) path = QStandardPaths::findExecutable(name);
+    return path.isEmpty() ? folder + '/' + name : path;
+#else
+    return name;
+#endif
+}
+
+bool leavesServer(const QString &path, const QString &fromFile)
+{
+    auto server = [](QString p)
+    {
+        p.replace('\\', '/');
+        return p.startsWith("//") ? p.section('/', 2, 2).toLower() : QString();
+    };
+    const QString target = server(path);
+    // "?" and "." start device paths, which can name any server further on.
+    return !target.isEmpty() && (target == "?" || target == "." || target != server(fromFile));
+}
+
 // Package and class names (and where each .sty lives) from the TeX Live ls-R databases.
 struct TexTree
 {
@@ -138,7 +165,7 @@ static TexTree loadTexTree()
 {
     TexTree tree;
     QProcess kpsewhich;
-    kpsewhich.start("kpsewhich", {"--all", "ls-R"});
+    kpsewhich.start(findProgram("kpsewhich"), {"--all", "ls-R"});
     if (!kpsewhich.waitForFinished(3000)) return tree;
     for (const auto &path : QString::fromLocal8Bit(kpsewhich.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts))
     {
@@ -321,6 +348,11 @@ static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &edito
             for (const auto &name : match.captured(2).split(',', Qt::SkipEmptyParts))
             {
                 QString file = QDir::cleanPath(base.absoluteFilePath(name.trimmed()));
+                if (leavesServer(file, cleanRoot))
+                {
+                    refs.complete &= bib;
+                    continue;
+                }
                 if (!file.endsWith(suffix) && QFileInfo(file + suffix).isFile()) file += suffix; // TeX tries name.tex first
                 (bib ? refs.bibFiles : queue) << file;
             }
@@ -1847,8 +1879,8 @@ QString Editor::imageAt(int position) const
     for (const auto &directory : folders)
         for (const char *suffix : {"", ".pdf", ".png", ".jpg", ".jpeg"})
         {
-            QString file = base.absoluteFilePath(directory + name + suffix);
-            if (QFileInfo(file).isFile()) return QDir::cleanPath(file);
+            const QString file = QDir::cleanPath(base.absoluteFilePath(directory + name + suffix));
+            if (!leavesServer(file, path) && QFileInfo(file).isFile()) return file;
         }
     return {};
 }
@@ -1944,7 +1976,7 @@ void Editor::renderPreview(const QString &key, const QString &source, const QStr
             if (error == QProcess::FailedToStart) { process->deleteLater(); done(false); }
         });
         QTimer::singleShot(15000, process, &QProcess::kill);
-        process->start(program, arguments);
+        process->start(findProgram(program), arguments);
     };
     const QStringList firstPage = {"-png", "-singlefile", "-f", "1", "-l", "1"};
     if (source.isEmpty())

@@ -38,6 +38,10 @@ QString Window::extractZip(const QString &zip, const QString &parent, QString &f
         if (name.isEmpty() || name.startsWith('/') || name.contains('\\') || name.contains(':')
             || name.split('/').contains("..") || archive_entry_symlink(entry) || archive_entry_hardlink(entry)
             || archive_entry_is_encrypted(entry)) return "Unsafe or encrypted ZIP entry.";
+        // Git runs programs named in a repository's config, so an archive must not bring one. NTFS also
+        // reads ".git", ".git." and ".git " as one name, and GIT~1 as its short form.
+        static const QRegularExpression git(R"((^|/)(\.git[. ]*|git~\d+)(/|$))", QRegularExpression::CaseInsensitiveOption);
+        if (name.contains(git)) continue;
         const QString path = target.filePath(QDir::cleanPath(name));
         if (archive_entry_filetype(entry) == AE_IFDIR) continue;
         if (archive_entry_filetype(entry) != AE_IFREG || !QDir().mkpath(QFileInfo(path).absolutePath()))
@@ -122,7 +126,7 @@ static QString unifiedDiff(const QString &snapshot, const QString &current)
     const auto bytes = current.toUtf8();
     if (!now.open() || now.write(bytes) != bytes.size() || !now.flush()) return {};
     QProcess diff;
-    diff.start("diff", {"-u", "-L", "Checkpoint", "-L", "Current tab", "--", snapshot, now.fileName()});
+    diff.start(findProgram("diff"), {"-u", "-L", "Checkpoint", "-L", "Current tab", "--", snapshot, now.fileName()});
     if (!diff.waitForFinished(3000) || diff.exitStatus() != QProcess::NormalExit || diff.exitCode() != 1) return {};
     return QString::fromUtf8(diff.readAllStandardOutput());
 }
