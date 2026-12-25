@@ -31,6 +31,7 @@ set_target_properties(folitex PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME FoliTeX
     MACOSX_BUNDLE_GUI_IDENTIFIER io.github.aquistusfami.folitex
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
 target_link_libraries(folitex PRIVATE folitex_lib)
+target_compile_definitions(folitex PRIVATE FOLITEX_VERSION="${PROJECT_VERSION}")
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
