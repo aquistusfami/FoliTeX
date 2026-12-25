@@ -1,8 +1,11 @@
 # Architecture
 
 FoliTeX is a single Qt Widgets application. All logic lives in a static library,
-`folitex_lib` (`src/editor.*`, `src/pdfview.*`, `src/window.*`), linked by the app
-(`src/main.cpp`) and by the Qt Test suite (`tests/tests.cpp`).
+`folitex_lib`, linked by the app (`src/main.cpp`) and by the Qt Test suite
+(`tests/tests.cpp`). The editor, PDF view and window are described below. The Agent panel
+(`agent.*`), Git panel (`gitpanel.*`), live editing (`live.*`), palette (`palette.*`) and
+package completion data (`completiondata.*`) have their own files in `src/`. `tools.cpp`
+and `zotero.cpp` hold further `Window` methods.
 
 ## Editor (`src/editor.*`)
 

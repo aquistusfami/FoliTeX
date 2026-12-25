@@ -35,6 +35,9 @@ Run `ctest --test-dir build --output-on-failure`. For DPI-sensitive work, run
 `QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.25 ./build/folitex_tests` and repeat
 at scale 2. Verify native display behavior manually when available.
 
+Follow `CONTRIBUTING.md` for branches, tests, pull requests and the changelog, and
+`docs/RELEASING.md` for releases.
+
 Use concise imperative commit subjects and describe validation. Distinguish REA
 Evidence, source inspection and ordinary subprocess measurements. Preserve raw
 benchmark records; record new binary hashes and limitations for new runs.

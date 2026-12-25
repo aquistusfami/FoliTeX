@@ -27,7 +27,7 @@ int main(int argc, char **argv)
     qputenv("PATH", qgetenv("PATH") + ":/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin");
 #endif
     app.setApplicationName("FoliTeX");
-    app.setApplicationVersion("0.10.0");
+    app.setApplicationVersion(FOLITEX_VERSION);
     app.setOrganizationName("Folitex");
     // Wayland app_id must match folitex.desktop so launchers and docks show the right icon.
     app.setDesktopFileName("folitex");

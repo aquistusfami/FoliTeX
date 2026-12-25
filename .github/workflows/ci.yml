@@ -9,11 +9,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running checks; main and tags always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    # Ubuntu runners ship Qt 6.4; FoliTeX needs 6.5, so build inside the distributions the README supports.
+    # Ubuntu runners ship Qt 6.4; FoliTeX needs 6.5, so build inside the distributions docs/INSTALL.md supports.
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
@@ -31,7 +36,7 @@ jobs:
               pacman -Syu --noconfirm --needed base-devel git cmake qt6-base qt6-svg poppler-qt6 libarchive hunspell hunspell-en_us typst diffutils qtermwidget \
                 texlive-bin texlive-binextra texlive-latexextra texlive-langother texlive-xetex texlive-fontsrecommended ttf-dejavu
     steps:
-      # The same packages as the README, so CI also checks the install instructions.
+      # The same packages as docs/INSTALL.md, so CI also checks the install instructions.
       - name: Install dependencies
         run: ${{ matrix.install }}
       - uses: actions/checkout@v4

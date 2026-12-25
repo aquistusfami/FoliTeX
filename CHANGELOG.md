@@ -12,6 +12,10 @@
 - Paths in a document no longer make FoliTeX contact another network server when the file
   is opened.
 
+### Fixed
+- Windows: stopping a build or closing FoliTeX also ends the compiler processes it started,
+  such as `perl` and `pdflatex`.
+
 ## 0.10.0 — 2026-12-16
 
 Edit LaTeX projects across files, compile Typst alongside LaTeX and review changes before saving.
