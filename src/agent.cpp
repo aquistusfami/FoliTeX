@@ -15,6 +15,9 @@
 #ifdef FOLITEX_TERMINAL
 #include <qtermwidget.h>
 #endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 QList<AgentPanel::Agent> AgentPanel::installedAgents()
 {
@@ -175,8 +178,13 @@ void AgentPanel::openExternal(const QString &prompt)
     return;
 #endif
 #ifdef Q_OS_WIN
-    // A console program started detached from a GUI app gets its own console window.
     QProcess process;
+    // Qt hides the console of a program started from a GUI app, and the agent needs a window.
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args)
+    {
+        args->flags = (args->flags & ~CREATE_NO_WINDOW) | CREATE_NEW_CONSOLE;
+        args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
+    });
     process.setWorkingDirectory(m_directory());
     process.setProgram(exe);
     process.setArguments(command(prompt));

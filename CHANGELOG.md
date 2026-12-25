@@ -26,6 +26,7 @@ After updating, the Git panel asks you to trust each repository once.
 ### Fixed
 - Windows: stopping a build or closing FoliTeX also ends the compiler processes it started,
   such as `perl` and `pdflatex`.
+- Windows: starting an agent opens its window. It used to run hidden.
 
 ## 0.10.0 — 2026-12-16
 
