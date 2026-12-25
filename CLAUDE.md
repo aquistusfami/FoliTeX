@@ -21,18 +21,18 @@ QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.25 ./build/folitex_tests
 QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 ./build/folitex_tests
 ```
 
-Tests need `latexmk`, a TeX engine and `synctex` on PATH (compilation/SyncTeX tests run real builds). No linter beyond `-Wall -Wextra -Wpedantic`.
+Compilation and SyncTeX tests run real builds. A test whose tool is missing (`latexmk`, a TeX engine, `kpsewhich`, `pdftocairo`, `typst`, `git`) skips itself with `QSKIP`, and a passing `ctest` does not show the skips. `synctex` is not guarded: `compilation` fails without it. No linter beyond `-Wall -Wextra -Wpedantic`.
 
 `bin/texlite` (untracked) is the Release binary measured under the former name TeXLite; `run.sh` runs `build/folitex`. `bin/`, `artifacts/` and `HANDOFF.md` are git-ignored. `build/` is generated. Install the app with `cmake --install build --prefix ~/.local`.
 
 ## Architecture
 
-All app code is in `folitex_lib` (`src/editor.*`, `src/pdfview.*`, `src/window.*`), linked by both `folitex` (`src/main.cpp`) and `folitex_tests` (`tests/tests.cpp`, one Qt Test class).
+App code is in `folitex_lib`: `src/editor.*`, `src/pdfview.*` and `src/window.*` (below), plus `agent.*` (Agent panel), `gitpanel.*`, `live.*` (live editing session), `palette.*` (command and file palette), `completiondata.*` (completion words per package), and `tools.cpp` and `zotero.cpp`, which hold more `Window` methods (ZIP import, history, spell check; Zotero citations). It is linked by both `folitex` (`src/main.cpp`) and `folitex_tests` (`tests/tests.cpp`, one Qt Test class).
 
 - **Editor** (`editor.*`): `QTextEdit` subclass with `LatexHighlighter` and a small `QCompleter`. `SmoothScroll` is an event filter installed on scroll areas: touchpad pixel deltas scroll directly, mouse wheel animates (140 ms `QPropertyAnimation`). Shared by editor and PDF view.
-- **PdfView** (`pdfview.*`): `QAbstractScrollArea` that lays out pages continuously and requests 512×512 px `Tile`s. `PdfRenderer` lives on a dedicated `QThread` and owns the Poppler document (opened from an in-memory snapshot so latexmk can rewrite the file mid-render). Communication is signals only (`loadRequested`/`tileRequested` → `loaded`/`rendered`). Every load bumps `m_generation`; results whose `generation` or `dpi1000` no longer match are dropped. Rendered tiles go into a cost-bounded `QCache` (32 MiB, grows with the visible area up to 128 MiB); `renderDensity()` caps raster density for huge viewports to stay in budget. Failed pages are recorded in `m_failedPages` so they aren't re-requested forever.
+- **PdfView** (`pdfview.*`): `QAbstractScrollArea` that lays out pages continuously and requests a page as one `Tile` when it fits 8 megapixels, otherwise as 1024×1024 px `Tile`s. `PdfRenderer` lives on a dedicated `QThread` and owns the Poppler document (opened from an in-memory snapshot so latexmk can rewrite the file mid-render). Communication is signals only (`loadRequested`/`tileRequested` → `loaded`/`rendered`). Every load bumps `m_generation`; results whose `generation` or `dpi1000` no longer match are dropped. Rendered tiles go into a cost-bounded `QCache` (32 MiB, grows with the visible area up to 128 MiB); `renderDensity()` caps raster density for huge viewports to stay in budget. Failed pages are recorded in `m_failedPages` so they aren't re-requested forever.
 - **Window / BuildRunner** (`window.*`): tabs, save/load, compilation, SyncTeX.
-  - `BuildRunner::rootFile()` follows `% !TeX root = ...` magic comments; output goes to `.folitex-build/` next to the root (`pdfPath()`). Build runs `latexmk -<engine> -synctex=1 -outdir=.folitex-build`.
+  - `BuildRunner::rootFile()` follows `% !TeX root = ...` magic comments; output goes to `.folitex-build/` next to the root (`pdfPath()`). TeX roots build with `latexmk -<engine> -synctex=1 -outdir=.folitex-build`; a `.typ` root builds with `typst compile` and has no SyncTeX.
   - The compiler is started in its own session (`setsid` via `setChildProcessModifier`). Cancel = SIGTERM to the process group, then SIGKILL after 1.5 s — but only if `/proc/<pid>/stat` start time still matches, so a reused PID is never targeted.
   - Saves use `QSaveFile`; loading rejects invalid UTF-8 and U+2028/U+2029, and preserves BOM, NBSP and the file's newline style.
   - SyncTeX runs the `synctex` CLI asynchronously (`syncProcess`); PDF reload is driven by `QFileSystemWatcher` + a debounce `QTimer`.

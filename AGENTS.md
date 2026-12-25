@@ -7,16 +7,19 @@ Read `docs/ARCHITECTURE.md` first, and the local, untracked `HANDOFF.md` if pres
 
 `src/editor.*` handles source editing and scrolling; `src/pdfview.*` implements
 asynchronous tiled PDF rendering; `src/window.*` manages documents, compilation,
-and SyncTeX. `src/main.cpp` starts the desktop UI. Functional tests live in
+and SyncTeX. The Agent, Git, live-editing, palette, completion-data, ZIP/history/spelling
+and Zotero code is in the other `src/` files listed in `CMakeLists.txt`.
+`src/main.cpp` starts the desktop UI. Functional tests live in
 `tests/`, sample documents in `examples/`, and reports in `docs/`. Historical
 measurements and scripts are retained in `research/`.
 
 ## Build and Development
 
-Run `./run.sh` to launch the bundled binary or rebuild changed sources.
+Run `./run.sh` to launch `build/folitex`; it rebuilds first when sources are newer.
 For explicit builds, use `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 -DBUILD_TESTING=ON`, then `cmake --build build --parallel 2`.
-Dependencies include Qt 6 Widgets/Test, Poppler Qt6, CMake, a C++20 compiler,
+Dependencies include Qt 6 Widgets/Network/Test, Poppler Qt6, libarchive, Hunspell,
+CMake, a C++20 compiler,
 latexmk and SyncTeX. Treat `build/` as generated output.
 
 ## Style and Reliability
