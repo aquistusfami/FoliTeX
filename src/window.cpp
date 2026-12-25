@@ -59,6 +59,9 @@
 #include <QImageReader>
 #include <QBuffer>
 #include <QScrollBar>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #include <signal.h>
@@ -71,27 +74,85 @@ static bool isTypst(const QString &path)
     return path.endsWith(".typ", Qt::CaseInsensitive);
 }
 
+#ifdef Q_OS_WIN
+struct BuildRunner::WindowsBuildJob
+{
+    HANDLE job = nullptr;
+    std::unique_ptr<char[]> attributeStorage;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = nullptr;
+    STARTUPINFOEXW startup{};
+
+    bool initialize()
+    {
+        // A job with no security attributes has a non-inheritable handle.
+        job = CreateJobObjectW(nullptr, nullptr);
+        if (!job) return false;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return false;
+
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        if (size == 0) return false;
+        attributeStorage = std::make_unique<char[]>(size);
+        auto *list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.get());
+        if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) return false;
+        attributes = list;
+        return UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                         &job, sizeof(job), nullptr, nullptr);
+    }
+
+    ~WindowsBuildJob()
+    {
+        if (attributes) DeleteProcThreadAttributeList(attributes);
+        if (job) CloseHandle(job);
+    }
+};
+#endif
+
 BuildRunner::BuildRunner(QObject *parent) : QObject(parent)
 {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
     connect(&m_process, &QProcess::started, this, [this] { if (m_cancelRequested) stop(); });
 #ifdef Q_OS_UNIX
     m_process.setChildProcessModifier([] { ::setsid(); });
+#elif defined(Q_OS_WIN)
+    m_process.setCreateProcessArgumentsModifier([this](QProcess::CreateProcessArguments *args)
+    {
+        // Qt supplies the stdio handles. Add a job at process creation, before
+        // the compiler can spawn descendants, and let Qt manage the pipes.
+        auto &startup = m_buildJob->startup;
+        startup.StartupInfo = *args->startupInfo;
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.lpAttributeList = m_buildJob->attributes;
+        args->startupInfo = &startup.StartupInfo;
+        args->flags |= EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+    });
 #endif
     connect(&m_process, &QProcess::readyRead, this, [this] { emit output(QString::fromLocal8Bit(m_process.readAll())); });
     connect(&m_process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this](int exit, QProcess::ExitStatus status)
     {
+#ifdef Q_OS_WIN
+        m_buildJob.reset();
+#endif
+        const QString pdf = m_pdf;
+        const bool success = status == QProcess::NormalExit && exit == 0 && QFileInfo::exists(pdf);
         emit output(QString::fromLocal8Bit(m_process.readAll()));
-        emit finished(status == QProcess::NormalExit && exit == 0 && QFileInfo::exists(m_pdf), m_pdf);
+        emit finished(success, pdf);
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error)
     {
         if (error != QProcess::FailedToStart) return;
+#ifdef Q_OS_WIN
+        m_buildJob.reset();
+#endif
+        const QString pdf = m_pdf;
         emit output("Cannot start " + m_process.program() + ": " + m_process.errorString());
-        emit finished(false, m_pdf);
+        emit finished(false, pdf);
     });
 }
 
+#ifndef Q_OS_WIN
 static quint64 processStartTime(qint64 pid)
 {
 #ifdef Q_OS_UNIX
@@ -120,12 +181,17 @@ void BuildRunner::finishCancellation(qint64 pid)
     if (running() && m_process.processId() == pid) m_process.kill();
 #endif
 }
+#endif
 
 BuildRunner::~BuildRunner()
 {
+#ifdef Q_OS_WIN
+    m_buildJob.reset();
+#else
     if (running() && m_process.processId() > 0)
         m_cancelGroups.insert(m_process.processId(), processStartTime(m_process.processId()));
     for (qint64 pid : m_cancelGroups.keys()) finishCancellation(pid);
+#endif
     if (running()) m_process.waitForFinished(1000);
 }
 
@@ -357,6 +423,9 @@ static void prepareBuildSubdirs(const QString &root, const QDir &projectDir, con
 bool BuildRunner::start(const QString &source, const QString &engine)
 {
     if (running()) return false;
+#ifdef Q_OS_WIN
+    if (m_buildJob) return false;
+#endif
     m_cancelRequested = false;
     QString root = rootFile(source);
     if (root.isEmpty())
@@ -375,9 +444,8 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     {
         QString compiler = QStandardPaths::findExecutable("typst");
         if (compiler.isEmpty()) compiler = QStandardPaths::findExecutable("typst", {QDir::homePath() + "/.local/bin"});
-        m_process.start(compiler.isEmpty() ? "typst" : compiler,
+        return startCompiler(compiler.isEmpty() ? "typst" : compiler,
             {"compile", "--diagnostic-format", "short", "./" + QFileInfo(root).fileName(), m_pdf});
-        return true;
     }
     prepareBuildSubdirs(root, projectDir, buildDir);
     // Unwrapped log lines (TeX folds at 79 characters by default), so messages parse whole.
@@ -395,8 +463,25 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     QString compression = effective == "LuaLaTeX" ? R"(\pdfvariable compresslevel=1)"
                         : effective == "XeLaTeX" ? R"(\special{dvipdfmx:config z 1})" : R"(\pdfcompresslevel=1)";
     // Arguments are passed directly, so spaces, Unicode and shell metacharacters stay filenames.
-    m_process.start("latexmk", {flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-usepretex=" + compression,
+    return startCompiler("latexmk", {flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-usepretex=" + compression,
         "-outdir=.folitex-build", "./" + QFileInfo(root).fileName()});
+}
+
+bool BuildRunner::startCompiler(const QString &program, const QStringList &arguments)
+{
+#ifdef Q_OS_WIN
+    auto job = std::make_unique<WindowsBuildJob>();
+    if (!job->initialize())
+    {
+        const DWORD error = GetLastError();
+        const QString pdf = m_pdf;
+        emit output(QString("Cannot start %1: could not set up the Windows compiler job (error %2).").arg(program).arg(error));
+        emit finished(false, pdf);
+        return false;
+    }
+    m_buildJob = std::move(job);
+#endif
+    m_process.start(program, arguments);
     return true;
 }
 
@@ -405,6 +490,9 @@ void BuildRunner::stop()
     if (!running()) return;
     m_cancelRequested = true;
     if (m_process.state() == QProcess::Starting) return;
+#ifdef Q_OS_WIN
+    m_buildJob.reset();
+#else
     qint64 pid = m_process.processId();
     if (pid <= 0) return;
     m_cancelGroups.insert(pid, processStartTime(pid));
@@ -414,6 +502,7 @@ void BuildRunner::stop()
     m_process.terminate();
 #endif
     QTimer::singleShot(1500, this, [this, pid] { finishCancellation(pid); });
+#endif
 }
 
 // Renders an SVG icon whose strokes use currentColor; 3x density stays sharp at fractional scales.

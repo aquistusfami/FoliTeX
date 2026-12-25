@@ -1,6 +1,7 @@
 #pragma once
 #include <QMainWindow>
 #include <functional>
+#include <memory>
 #include <QHash>
 #include <QPointer>
 #include <QSet>
@@ -59,11 +60,17 @@ signals:
     void output(QString text);
     void finished(bool success, QString pdf);
 private:
+    bool startCompiler(const QString &program, const QStringList &arguments);
     QProcess m_process;
     QString m_pdf;
     bool m_cancelRequested = false;
+#ifdef Q_OS_WIN
+    struct WindowsBuildJob;
+    std::unique_ptr<WindowsBuildJob> m_buildJob;
+#else
     QHash<qint64, quint64> m_cancelGroups;
     void finishCancellation(qint64 pid);
+#endif
 };
 
 class Window : public QMainWindow
