@@ -214,6 +214,7 @@ QString BuildRunner::rootFile(const QString &source)
         {
             root = QDir(QFileInfo(root).absolutePath()).absoluteFilePath(match.captured(1).trimmed());
             root = QDir::cleanPath(root);
+            if (leavesServer(root, source)) return {};
             continue;
         }
         static const QRegularExpression documentClass(R"(^[^%\n]*\\documentclass\b)", QRegularExpression::MultilineOption);
@@ -444,7 +445,7 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     {
         QString compiler = QStandardPaths::findExecutable("typst");
         if (compiler.isEmpty()) compiler = QStandardPaths::findExecutable("typst", {QDir::homePath() + "/.local/bin"});
-        return startCompiler(compiler.isEmpty() ? "typst" : compiler,
+        return startCompiler(compiler.isEmpty() ? findProgram("typst") : compiler,
             {"compile", "--diagnostic-format", "short", "./" + QFileInfo(root).fileName(), m_pdf});
     }
     prepareBuildSubdirs(root, projectDir, buildDir);
@@ -463,7 +464,7 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     QString compression = effective == "LuaLaTeX" ? R"(\pdfvariable compresslevel=1)"
                         : effective == "XeLaTeX" ? R"(\special{dvipdfmx:config z 1})" : R"(\pdfcompresslevel=1)";
     // Arguments are passed directly, so spaces, Unicode and shell metacharacters stay filenames.
-    return startCompiler("latexmk", {flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-usepretex=" + compression,
+    return startCompiler(findProgram("latexmk"), {flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-usepretex=" + compression,
         "-outdir=.folitex-build", "./" + QFileInfo(root).fileName()});
 }
 
@@ -2810,7 +2811,7 @@ void Window::countWords()
         if (error == QProcess::FailedToStart) { m_status->setText("Cannot start texcount; install it with TeX Live."); process->deleteLater(); }
     });
     // -inc follows \input/\include from the root, like the build.
-    process->start("texcount", {"-inc", "-utf8", "-total", QFileInfo(root).fileName()});
+    process->start(findProgram("texcount"), {"-inc", "-utf8", "-total", QFileInfo(root).fileName()});
 }
 
 void Window::cleanAuxFiles()
@@ -2838,7 +2839,7 @@ void Window::cleanAuxFiles()
     {
         if (error == QProcess::FailedToStart) { m_status->setText("Cannot start latexmk: " + process->errorString()); process->deleteLater(); }
     });
-    process->start("latexmk", {"-c", "-outdir=.folitex-build", "./" + QFileInfo(root).fileName()});
+    process->start(findProgram("latexmk"), {"-c", "-outdir=.folitex-build", "./" + QFileInfo(root).fileName()});
 }
 
 bool Window::save(Editor *editor, bool saveAs)
@@ -3039,7 +3040,7 @@ void Window::syncProcess(QStringList arguments, std::function<void(QString)> com
             process->deleteLater();
         }
     });
-    process->start("synctex", arguments);
+    process->start(findProgram("synctex"), arguments);
 }
 
 void Window::forwardSync()
@@ -3084,7 +3085,8 @@ void Window::inverseSync(int page, double x, double y, const QStringList &words,
                 candidate = QDir::cleanPath(pdfDir.absoluteFilePath(path));
             path = candidate;
         }
-        if (openSource(QDir::cleanPath(path))) currentEditor()->goToWord(line.captured(1).toInt(), words, clicked);
+        path = QDir::cleanPath(path);
+        if (!leavesServer(path, m_pdf->path()) && openSource(path)) currentEditor()->goToWord(line.captured(1).toInt(), words, clicked);
     });
 }
 

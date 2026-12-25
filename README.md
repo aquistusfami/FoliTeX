@@ -83,7 +83,8 @@ or try the new Typst editor.
 - File → Import Overleaf ZIP extracts a project into a new folder inside the
   directory you choose. FoliTeX opens main.tex when available, otherwise the
   first TeX source. It does not build automatically. Only compile trusted projects.
-  Imports are limited to 10,000 entries and 512 MiB of extracted data.
+  Imports are limited to 10,000 entries and 512 MiB of extracted data, and leave out
+  any Git repository inside the archive.
 
 **Build and preview**
 - One-key asynchronous builds through `latexmk` with pdfLaTeX, LuaLaTeX or XeLaTeX;
@@ -143,6 +144,8 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Right-click a build problem → **Fix with agent** sends the error, its location and the
   build command, like Overleaf's Error Assist; the agent's edits appear in the editor.
 - Open files are saved before a prompt is sent, so the agent reads what you see.
+- On Windows, an agent installed as a `.cmd` file (npm does this) starts without the
+  prompt; FoliTeX puts it on the clipboard for you to paste.
 
 **Workspace and interface**
 - Open a folder as a workspace (Ctrl+Alt+O) to browse TeX/BibTeX/PDF/image files, with

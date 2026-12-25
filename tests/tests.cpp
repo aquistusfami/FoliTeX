@@ -12,6 +12,7 @@
 #include <archive_entry.h>
 #include <QInputDialog>
 #include <QSettings>
+#include <QClipboard>
 #include <QComboBox>
 #include <QListWidget>
 #include <QToolButton>
@@ -53,9 +54,14 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    // Without an organization, QSettings stores nothing on Windows.
+    void initTestCase() { QCoreApplication::setOrganizationName("FoliTeX tests"); }
     void typstDocument();
     void liveEditing();
     void gitPanel();
+    void documentPathsStayLocal();
+    void toolsIgnoreCurrentFolder();
+    void agentShimPrompt();
     void zotero();
     void historyReview();
     void spelling();
@@ -280,6 +286,15 @@ void Tests::gitPanel()
     QCOMPARE(git({"config", "commit.gpgSign", "false"}), "");
     QCOMPARE(git({"config", "core.hooksPath", "disabled-hooks"}), "");
     write(dir.filePath("a [1].tex"), "first\n");
+#ifdef Q_OS_UNIX
+    // Stands for a hostile repository: Git runs this program just to answer "status".
+    const QString ran = dir.filePath(".git/monitor-ran");
+    write(dir.filePath(".git/monitor"), "#!/bin/sh\ntouch '" + ran.toUtf8() + "'\n");
+    QFile::setPermissions(dir.filePath(".git/monitor"), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    QCOMPARE(git({"config", "core.fsmonitor", dir.filePath(".git/monitor")}), "");
+#endif
+    QSettings().remove("trustedRepositories");
+    auto forget = qScopeGuard([] { QSettings().remove("trustedRepositories"); });
     Window w;
     w.openWorkspace(dir.path());
     w.m_panel->setCurrentWidget(w.m_git);
@@ -291,6 +306,20 @@ void Tests::gitPanel()
             if (button->text() == name) { button->click(); return; }
         QFAIL("Missing Git action");
     };
+    w.m_git->refresh();
+    QVERIFY(w.m_git->isEnabled()); // no Git process was started
+    QVERIFY(diff->toPlainText().contains("Trust it only if"));
+#ifdef Q_OS_UNIX
+    QVERIFY(!QFileInfo::exists(ran));
+    click("Trust repository");
+    QTRY_VERIFY(QFileInfo::exists(ran)); // the stand-in works, so the check above means something
+    QTRY_VERIFY(w.m_git->isEnabled());
+    QCOMPARE(git({"config", "--unset", "core.fsmonitor"}), "");
+    click("Refresh");
+#else
+    click("Trust repository");
+#endif
+    QCOMPARE(QSettings().value("trustedRepositories").toStringList().size(), 1);
     QTRY_COMPARE(files->topLevelItemCount(), 1);
     files->setCurrentItem(files->topLevelItem(0));
     QTRY_VERIFY(w.m_git->isEnabled());
@@ -311,6 +340,73 @@ void Tests::gitPanel()
     QTRY_VERIFY(w.m_git->isEnabled());
     QCOMPARE(git({"log", "-1", "--format=%s"}).trimmed(), "Save draft");
     QCOMPARE(files->topLevelItemCount(), 0);
+}
+
+void Tests::documentPathsStayLocal()
+{
+    QVERIFY(leavesServer("//evil/share/main.tex", "C:/paper/main.tex"));
+    QVERIFY(leavesServer("\\\\evil\\share\\main.tex", "C:/paper/main.tex"));
+    QVERIFY(leavesServer("//evil/share/main.tex", "//office/papers/main.tex"));
+    QVERIFY(leavesServer("//?/UNC/evil/share/main.tex", "//?/C:/paper/main.tex"));
+    QVERIFY(!leavesServer("//Office/papers/refs.bib", "//office/papers/main.tex"));
+    QVERIFY(!leavesServer("C:/shared/main.tex", "C:/paper/main.tex"));
+    QVERIFY(!leavesServer("/home/me/main.tex", "/home/me/chapter.tex"));
+#ifdef Q_OS_WIN
+    QTemporaryDir dir;
+    const QString chapter = dir.filePath("chapter.tex");
+    write(chapter, "% !TeX root = //folitex.invalid/share/main.tex\nText\n");
+    QCOMPARE(BuildRunner::rootFile(chapter), QString());
+#endif
+}
+
+void Tests::toolsIgnoreCurrentFolder()
+{
+#ifndef Q_OS_WIN
+    QSKIP("only Windows looks for programs in the current folder");
+#else
+    QTemporaryDir dir;
+    QVERIFY(QFile::copy(qEnvironmentVariable("ComSpec"), dir.filePath("folitex-planted.exe")));
+    const QString before = QDir::currentPath();
+    auto restore = qScopeGuard([&] { QDir::setCurrent(before); });
+    QVERIFY(QDir::setCurrent(dir.path()));
+    const QString found = findProgram("folitex-planted");
+    QVERIFY(QFileInfo(found).isAbsolute());
+    QVERIFY(!QFileInfo::exists(found));
+    QProcess process;
+    process.start(found, {"/c", "exit"});
+    QVERIFY(!process.waitForStarted());
+    QCOMPARE(process.error(), QProcess::FailedToStart);
+    QVERIFY(QFileInfo(findProgram("cmd")).isAbsolute()); // still finds what is on PATH
+    QVERIFY(QFileInfo::exists(findProgram("cmd")));
+#endif
+}
+
+void Tests::agentShimPrompt()
+{
+#ifndef Q_OS_WIN
+    QSKIP("only Windows starts agents through .cmd shims");
+#else
+    QTemporaryDir bin, project;
+    const QString log = QDir::toNativeSeparators(bin.filePath("args.txt")), planted = bin.filePath("planted.txt");
+    write(bin.filePath("codex.cmd"), "@echo [%*]> \"" + log.toLocal8Bit() + "\"\r\n");
+    const QByteArray path = qgetenv("PATH");
+    auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+    qputenv("PATH", QDir::toNativeSeparators(bin.path()).toLocal8Bit() + ";" + path);
+    Window window;
+    window.openWorkspace(project.path());
+    window.m_agent->refresh();
+    auto *combo = window.m_agent->m_agents;
+    combo->setCurrentIndex(combo->findText("Codex"));
+    QVERIFY(window.m_agent->program().endsWith(".cmd", Qt::CaseInsensitive));
+    const QString prompt = "Fix 'x\" & echo planted> \"" + QDir::toNativeSeparators(planted) + "\" & rem '";
+    window.m_agent->openExternal(prompt);
+    QFile args(log);
+    QTRY_VERIFY_WITH_TIMEOUT(args.exists() && args.size() > 0, 10000);
+    QVERIFY(args.open(QIODevice::ReadOnly));
+    QCOMPARE(args.readAll().trimmed(), "[]");
+    QVERIFY(!QFileInfo::exists(planted));
+    QCOMPARE(QGuiApplication::clipboard()->text(), prompt);
+#endif
 }
 
 void Tests::zotero()
@@ -483,6 +579,16 @@ void Tests::overleafZip()
     QFile file(folder + "/chapter/one.tex");
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), "text");
+    // A repository inside the archive is left out, under every name Windows reads as .git.
+    for (const QString &name : {".git/config", "chapter/.GIT/config", ".git./config", "GIT~1/config", ".git"})
+    {
+        create(name);
+        QCOMPARE(Window::extractZip(zip, dir.path(), folder, main), QString());
+        QCOMPARE(QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"main.tex"});
+    }
+    create(".gitignore");
+    QCOMPARE(Window::extractZip(zip, dir.path(), folder, main), QString());
+    QVERIFY(QFileInfo::exists(folder + "/.gitignore"));
 }
 
 void Tests::projectNavigation()

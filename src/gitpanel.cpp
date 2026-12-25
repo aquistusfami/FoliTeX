@@ -1,4 +1,5 @@
 #include "gitpanel.h"
+#include "editor.h"
 #include <QDir>
 #include <QFontDatabase>
 #include <QHeaderView>
@@ -7,6 +8,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QSettings>
 #include <QSplitter>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -29,6 +31,15 @@ GitPanel::GitPanel(std::function<QString()> directory, QWidget *parent)
         row->addWidget(b);
         connect(b, &QPushButton::clicked, this, action);
     };
+    m_trust = new QPushButton("Trust repository");
+    m_trust->hide();
+    bar->addWidget(m_trust);
+    connect(m_trust, &QPushButton::clicked, this, [this]
+    {
+        QSettings settings;
+        settings.setValue("trustedRepositories", settings.value("trustedRepositories").toStringList() << m_trust->toolTip());
+        refresh();
+    });
     button(bar, "Refresh", [this] { refresh(); });
     button(bar, "Stage", [this] { selected("add"); });
     button(bar, "Unstage", [this] { selected("reset"); });
@@ -94,13 +105,29 @@ void GitPanel::run(QStringList args, std::function<void(const QByteArray &)> don
     });
     connect(process, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus how)
     { finish(code == 0 && how == QProcess::NormalExit); });
-    process->start("git", QStringList{"--no-pager", "--literal-pathspecs"} + args);
+    // A folder laid out like a bare repository has no .git for trusted() to find.
+    process->start(findProgram("git"), QStringList{"--no-pager", "--literal-pathspecs", "-c", "safe.bareRepository=explicit"} + args);
     process->closeWriteChannel();
+}
+
+bool GitPanel::trusted()
+{
+    QDir dir(m_base);
+    while (!QFileInfo::exists(dir.filePath(".git")))
+        if (!dir.cdUp()) return true; // no repository: Git says so itself
+    const QString root = dir.canonicalPath();
+    if (QSettings().value("trustedRepositories").toStringList().contains(root)) return true;
+    m_trust->setToolTip(root);
+    m_trust->show();
+    m_diff->setPlainText("Git can run programs that this repository's settings name, even to show its status.\n"
+                         "Trust it only if you know where it came from:\n" + QDir::toNativeSeparators(root));
+    return false;
 }
 
 void GitPanel::refresh()
 {
     if (m_busy) return;
+    m_trust->hide();
     m_files->clear();
     m_diff->clear();
     m_branch->clear();
@@ -108,6 +135,7 @@ void GitPanel::refresh()
     if (m_base != m_directory()) m_message->clear();
     m_base = m_directory();
     if (m_base.isEmpty()) { m_diff->setPlainText("Open a Git workspace or a file in a repository."); return; }
+    if (!trusted()) return;
     run({"rev-parse", "--show-toplevel"}, [this](const QByteArray &data)
     {
         m_root = QString::fromUtf8(data).chopped(1);

@@ -111,7 +111,7 @@ jobs:
           export PATH="/c/Program Files/Git/cmd:$PATH"
           git --version
           trap 'cat windows-tests.txt' EXIT
-          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe -o windows-tests.txt,txt gitPanel zotero projectNavigation overleafZip liveEditing
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe -o windows-tests.txt,txt gitPanel documentPathsStayLocal toolsIgnoreCurrentFolder agentShimPrompt zotero projectNavigation overleafZip liveEditing
       - name: Stage release executable
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         id: unsigned
