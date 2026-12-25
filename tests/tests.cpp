@@ -54,6 +54,8 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    // Without an organization, QSettings stores nothing on Windows.
+    void initTestCase() { QCoreApplication::setOrganizationName("FoliTeX tests"); }
     void typstDocument();
     void liveEditing();
     void gitPanel();
@@ -317,6 +319,7 @@ void Tests::gitPanel()
 #else
     click("Trust repository");
 #endif
+    QCOMPARE(QSettings().value("trustedRepositories").toStringList().size(), 1);
     QTRY_COMPARE(files->topLevelItemCount(), 1);
     files->setCurrentItem(files->topLevelItem(0));
     QTRY_VERIFY(w.m_git->isEnabled());
