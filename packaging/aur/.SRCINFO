@@ -1,6 +1,6 @@
 pkgbase = folitex
 	pkgdesc = Lean native LaTeX and Typst editor with a built-in PDF viewer and a coding-agent panel
-	pkgver = 0.10.0
+	pkgver = 0.10.1
 	pkgrel = 1
 	url = https://github.com/aquistusfami/FoliTeX
 	arch = x86_64
@@ -28,7 +28,7 @@ pkgbase = folitex
 	optdepends = claude-code: Claude Code in the Agent panel
 	optdepends = openai-codex: Codex in the Agent panel
 	optdepends = gemini-cli: Gemini CLI in the Agent panel
-	source = folitex-0.10.0.tar.gz::https://github.com/aquistusfami/FoliTeX/archive/refs/tags/v0.10.0.tar.gz
-	sha256sums = 017639c0d83d9f042c9016a073755879d71f1c7953152341fbd3f39fa3495782
+	source = folitex-0.10.1.tar.gz::https://github.com/aquistusfami/FoliTeX/archive/refs/tags/v0.10.1.tar.gz
+	sha256sums = dad6b38e8b2ed0a838784fff2ae2baf35cde8251cd8c6a5c157810ddcfcfe12f
 
 pkgname = folitex
