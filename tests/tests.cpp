@@ -388,7 +388,9 @@ void Tests::agentShimPrompt()
 #else
     QTemporaryDir bin, project;
     const QString log = QDir::toNativeSeparators(bin.filePath("args.txt")), planted = bin.filePath("planted.txt");
-    write(bin.filePath("codex.cmd"), "@echo [%*]> \"" + log.toLocal8Bit() + "\"\r\n");
+    const QString console = QDir::toNativeSeparators(bin.filePath("console.txt"));
+    write(bin.filePath("codex.cmd"), "@powershell -NoProfile -Command \"[IO.File]::WriteAllText('" + console.toLocal8Bit()
+          + "', [Console]::IsOutputRedirected)\"\r\n@echo [%*]> \"" + log.toLocal8Bit() + "\"\r\n");
     const QByteArray path = qgetenv("PATH");
     auto restore = qScopeGuard([&] { qputenv("PATH", path); });
     qputenv("PATH", QDir::toNativeSeparators(bin.path()).toLocal8Bit() + ";" + path);
@@ -401,9 +403,12 @@ void Tests::agentShimPrompt()
     const QString prompt = "Fix 'x\" & echo planted> \"" + QDir::toNativeSeparators(planted) + "\" & rem '";
     window.m_agent->openExternal(prompt);
     QFile args(log);
-    QTRY_VERIFY_WITH_TIMEOUT(args.exists() && args.size() > 0, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(args.exists() && args.size() > 0, 30000);
     QVERIFY(args.open(QIODevice::ReadOnly));
     QCOMPARE(args.readAll().trimmed(), "[]");
+    QFile ownConsole(console);
+    QVERIFY(ownConsole.open(QIODevice::ReadOnly));
+    QCOMPARE(ownConsole.readAll().trimmed(), "False"); // the agent draws in its own console, not in ours
     QVERIFY(!QFileInfo::exists(planted));
     QCOMPARE(QGuiApplication::clipboard()->text(), prompt);
 #endif
