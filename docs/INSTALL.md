@@ -9,7 +9,7 @@ Install the package attached to the latest
 Poppler, qtermwidget and the TeX Live core:
 
 ```bash
-sudo pacman -U https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.0/folitex-0.10.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.1/folitex-0.10.1-1-x86_64.pkg.tar.zst
 ```
 
 Or build it yourself from the [PKGBUILD](../packaging/aur/PKGBUILD) (also for aarch64):
@@ -111,8 +111,8 @@ delete at any time.
 
 ## Windows x64 (experimental)
 
-Download the [portable ZIP](https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.0/FoliTeX-0.10.0-windows-x64.zip).
-Extract the entire archive and open `FoliTeX/folitex.exe`. Version 0.10.0 is **unsigned**.
+Download the [portable ZIP](https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.1/FoliTeX-0.10.1-windows-x64.zip).
+Extract the entire archive and open `FoliTeX/folitex.exe`. Version 0.10.1 is **unsigned**.
 See the [Code signing policy](WINDOWS-SIGNING.md). To uninstall, close the
 application and delete the extracted folder.
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-25
+
+Security fixes for opening projects from other people. Everyone should update, above all on Windows.
+
+### Downloads
+- **Windows x64** — Extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.10.1-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.10.1/docs/INSTALL.md).
+
+After updating, the Git panel asks you to trust each repository once.
+
 ### Security
 - The Git panel asks once per repository before it runs Git, which can start programs
   named in the repository's settings. ZIP import leaves out `.git`.
