@@ -185,7 +185,47 @@ bool Editor::typeDelimiter(QChar typed)
     else if (slash && open < 2)
         insertTemplate(typed + QString("\u2022\\") + closing);
     else return false;
+    m_completion->popup()->hide(); // it was open for \\left
     return true;
+}
+
+bool Editor::mixedInterval(QChar typed, QChar next) const
+{
+    const auto cursor = textCursor();
+    if (cursor.hasSelection() || !((typed == ')' && next == ']') || (typed == ']' && next == ')')) || escaped(document(), cursor.position())) return false;
+    if (!mathAtCursor() && mathAt(cursor.position()).isEmpty()) return false;
+    const QString before = codeOf(cursor.block().text().left(cursor.positionInBlock()));
+    QString open;
+    for (int i = 0; i < before.size(); ++i)
+    {
+        if (before[i] == '\\') ++i;
+        else if (QString("([{").contains(before[i])) open += before[i];
+        else if (QString(")]}").contains(before[i])) open.chop(1);
+    }
+    return open.endsWith(next == ']' ? '[' : '(');
+}
+
+// \\right), \\] or \\) typed by hand although it was written ahead: the one ahead goes.
+void Editor::dropSecondCloser()
+{
+    auto cursor = textCursor();
+    if (typst() || cursor.hasSelection()) return;
+    static const QRegularExpression closer(R"((?<!\\)(?:\\\\)*\K(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])])$)"),
+        ahead(R"(^\s*(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])]))");
+    const auto typed = closer.match(cursor.block().text().left(cursor.positionInBlock()));
+    if (!typed.hasMatch() || rawText(cursor.block())) return;
+    const QString source = maskedSource(toPlainText());
+    const auto next = ahead.match(source.mid(cursor.position(), 200));
+    const QString mark = typed.captured(1);
+    const bool right = mark.startsWith("\\right");
+    if (!next.hasMatch() || (right ? !next.captured(1).startsWith("\\right") : next.captured(1) != mark)) return;
+    static const QRegularExpression lefts(R"(\\left(?![A-Za-z]))"), rights(R"(\\right(?![A-Za-z]))"),
+        display(R"((?<!\\)(?:\\\\)*\\\[)"), displayEnd(R"((?<!\\)(?:\\\\)*\\\])"), inlined(R"((?<!\\)(?:\\\\)*\\\()"), inlineEnd(R"((?<!\\)(?:\\\\)*\\\))");
+    const auto &open = right ? lefts : mark == "\\]" ? display : inlined, &close = right ? rights : mark == "\\]" ? displayEnd : inlineEnd;
+    if (source.count(close) <= source.count(open)) return;
+    cursor.setPosition(cursor.position() + int(next.capturedLength()), QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
 }
 
 // Enter between an opening and its closing half, or after an environment that has no \end yet.

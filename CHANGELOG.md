@@ -42,7 +42,18 @@
 - `\end{…}` typed by hand replaces the one Enter had already written.
 - `\cite` also suggests the `\bibitem` keys of the document.
 - After a failed build F8 goes to the first error, not to an earlier warning.
-- Zooming the PDF keeps the middle of the page in the middle.
+- Zooming the PDF keeps the middle of the page in the middle, and each document has its own zoom.
+- Half-open intervals such as `$[0,1)$` leave no stray bracket behind, and `\right)`, `\]` or `\)`
+  typed by hand takes the place of the one written ahead.
+- `\eqref` suggests equations first. A comma after an accepted `\cite` key goes on to the next key.
+- The formula preview no longer shows an equation number, which could be wrong.
+- Find in the PDF searches while you type.
+- **Find in files** names the folder it searches, and takes the project of a document from
+  elsewhere. A click on a result selects the match.
+- Tab goes from Find to Replace.
+- While presenting, a number and Enter go to that slide, and B shows a black screen.
+- Labels in the Outline can be hidden with a right-click.
+- Git no longer lists the build folder of a project.
 - The Vietnamese article template builds without a warning.
 - Suggest file names in `\includegraphics`, `\input` and `\addbibresource`. Suggestions come from the
   current project only, and no longer appear on Shift or the arrow keys or swallow Enter.

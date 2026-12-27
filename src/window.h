@@ -141,6 +141,8 @@ private:
     void updatePanelActions();
     void savePdf(QString target = {}); // asks for the name when there is none
     void filterProblems();
+    bool searchesWorkspace() const;
+    QString searchFolder() const;
     void toggleMaximizePanel();
     void applyProblems(Editor *editor);
     void goToProblem(int index);

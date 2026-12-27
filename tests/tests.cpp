@@ -906,6 +906,18 @@ void Tests::typingAids()
     const auto type = [&](const QString &text) { QTest::keyClicks(&editor, text); completer->popup()->hide(); };
     const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(&editor, k, m); };
 
+    // Half-open intervals, and closing halves typed by hand although they are there.
+    set("|"); type("Take $[0,1)$."); QCOMPARE(now(), "Take $[0,1)$.|");
+    set("|"); type("$(0,1]$ and $f([a](b))$"); QCOMPARE(now(), "$(0,1]$ and $f([a](b))$|");
+    set("|"); type("[a (b)] (c)"); QCOMPARE(now(), "[a (b)] (c)|");
+    set("|"); type("$\\left(a+b\\right)$ x"); QCOMPARE(now(), "$\\left(a+b\\right)$ x|");
+    set("|"); type("$\\left[0,1\\right)$ x"); QCOMPARE(now(), "$\\left[0,1\\right)$ x|");
+    set("|"); type("\\(a\\) \\[b\\]c"); QCOMPARE(now(), "\\(a\\) \\[b\\]c|");
+    set("|"); type("\\["); key(Qt::Key_Return); type("x"); key(Qt::Key_Return); type("\\]"); QCOMPARE(now(), "\\[\n    x\n    \\]|");
+    set("\\left(\\left(a|\\right)\\right)"); type("\\right)"); QCOMPARE(now(), "\\left(\\left(a\\right)|\\right)");
+    // Tab after \left( does not take a leftover suggestion.
+    set("|"); QTest::keyClicks(&editor, "$\\left("); key(Qt::Key_Tab); QVERIFY(!editor.toPlainText().contains("\\\\"));
+
     // Dollars.
     set("Let |"); type("$x$ and $$y$$.");
     QCOMPARE(now(), "Let $x$ and $$y$$.|");
@@ -1034,6 +1046,15 @@ void Tests::projectWords()
     QCOMPARE(completer->completionCount(), 1);
     QCOMPARE(completer->currentCompletion(), "deaton");
     completer->popup()->hide();
+    // A comma after an accepted key goes on inside the argument.
+    editor->insertPlainText("dea}");
+    editor->moveCursor(QTextCursor::PreviousCharacter);
+    QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
+    QTest::keyClick(completer->popup(), Qt::Key_Return);
+    QTest::keyClicks(editor, ",");
+    QVERIFY2(editor->toPlainText().endsWith("\\cite{deaton,}"), qPrintable(editor->toPlainText()));
+    completer->popup()->hide();
+    editor->moveCursor(QTextCursor::End);
     // Prose with a percent sign loses its end in the PDF: say so. LaTeX is left alone.
     QSignalSpy notice(editor, &Editor::notice);
     const auto paste = [&](const QString &text) { QApplication::clipboard()->setText(text); editor->paste(); return notice.takeFirst().value(0).toString(); };
@@ -1048,6 +1069,23 @@ void Tests::projectWords()
     editor = window.currentEditor();
     QCOMPARE(at(4, 9), "part.tex:1");
     QCOMPARE(at(0, 3), "");
+    // A document from outside the open folder is searched with its own project, and the place is named.
+    window.openWorkspace(dir.filePath("b"));
+    window.searchProject("newtheorem", false);
+    QTRY_COMPARE(window.m_results->headerItem()->text(0), "1 match for “newtheorem” in “a”");
+    emit window.m_results->itemClicked(window.m_results->topLevelItem(0), 0);
+    QCOMPARE(window.currentEditor()->textCursor().selectedText(), "newtheorem");
+    QVERIFY(window.openSource(dir.filePath("b/main.tex")));
+    window.searchProject("other", false);
+    QTRY_COMPARE(window.m_results->headerItem()->text(0), "1 match for “other” in “b”");
+    // Tab goes from Find to Replace.
+    window.m_replaceToggle->setChecked(true);
+    window.m_findBar->show();
+    window.activateWindow();
+    window.m_find->setFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window.m_find, Qt::Key_Tab);
+    QCOMPARE(QApplication::focusWidget(), window.m_replace);
 }
 
 // Tab, Shift+Tab and Shift+Enter in lists, and one undo step for everything the editor writes.
@@ -2160,6 +2198,18 @@ void Tests::presentation()
     QCOMPARE(viewer.currentPage(), 3);
     QTest::keyClick(&viewer, Qt::Key_Space);
     QCOMPARE(viewer.currentPage(), 3); // stays on the last page
+    QTest::keyClick(&viewer, Qt::Key_2); // a number and Enter
+    QTest::keyClick(&viewer, Qt::Key_Return);
+    QCOMPARE(viewer.currentPage(), 2);
+    const auto centre = [&] { return viewer.viewport()->grab().toImage().pixelColor(viewer.viewport()->rect().center()); };
+    QTRY_COMPARE(centre(), QColor(Qt::white));
+    QTest::keyClick(&viewer, Qt::Key_B);
+    QCOMPARE(centre(), QColor(Qt::black));
+    QTest::keyClick(&viewer, Qt::Key_Space); // back, on the same slide
+    QCOMPARE(centre(), QColor(Qt::white));
+    QCOMPARE(viewer.currentPage(), 2);
+    QTest::keyClick(&viewer, Qt::Key_Space);
+    QCOMPARE(viewer.currentPage(), 3);
     QTest::mouseClick(viewer.viewport(), Qt::LeftButton);
     QCOMPARE(viewer.currentPage(), 3);
     QTest::keyClick(&viewer, Qt::Key_Home);
@@ -2920,12 +2970,20 @@ void Tests::readingPdf()
     const QColor blue = viewer->viewport()->grab().toImage().pixelColor(viewer->viewport()->width() / 2, 400);
     QVERIFY2(blue.blue() > 180 && blue.red() < 60, qPrintable(blue.name()));
 
+    auto *box = window.findChild<QSpinBox *>("pageBox");
+    QVERIFY(box);
+    viewer->setZoom(1.5);
     viewer->goToPage(17);
     QCOMPARE(viewer->currentPage(), 17);
     QVERIFY(open(other));
     QCOMPARE(viewer->currentPage(), 1);
+    QCOMPARE(box->value(), 1);
+    QCOMPARE(viewer->zoom(), 1.0);
     QVERIFY(open(longer));
     QCOMPARE(viewer->currentPage(), 17);
+    QCOMPARE(box->value(), 17);
+    QCOMPARE(viewer->zoom(), 1.5); // each document its own
+    viewer->fitWidth();
     auto *pane = window.m_pdfPane;
     for (int i = 0; i < 2; ++i)
     {
@@ -2951,8 +3009,6 @@ void Tests::readingPdf()
     QCOMPARE(second.readAll(), first.readAll());
 
     // The page box: the whole number, on Enter; too large means the last page; Escape means no.
-    auto *box = window.findChild<QSpinBox *>("pageBox");
-    QVERIFY(box);
     const auto enter = [&](const QString &text, Qt::Key key)
     {
         box->setFocus();

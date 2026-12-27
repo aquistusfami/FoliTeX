@@ -197,6 +197,9 @@ private:
     void insertFigure(const QString &path);
     bool atItemEnd() const;
     void dropSecondEnd();
+    void dropSecondCloser();
+    bool mixedInterval(QChar typed, QChar next) const;
+    int m_citeEnd = -1; // where a suggested citation key ended its argument
     QStringList projectFiles(const QString &command) const;
     std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();

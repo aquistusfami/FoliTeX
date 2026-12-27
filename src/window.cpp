@@ -442,6 +442,8 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     QDir projectDir(QFileInfo(root).absolutePath());
     QDir buildDir(projectDir.filePath(".folitex-build"));
     buildDir.mkpath(".");
+    // Git leaves the folder out, without a line in the project's own .gitignore.
+    if (QFile ignore(buildDir.filePath(".gitignore")); !ignore.exists() && ignore.open(QIODevice::WriteOnly)) ignore.write("*\n");
     if (isTypst(root))
     {
         QString compiler = QStandardPaths::findExecutable("typst");
@@ -779,7 +781,7 @@ Window::Window() : m_runner(this)
     auto *findInFiles = add("Find in files…", QKeySequence("Ctrl+Shift+F"), [this]
     {
         if (!currentEditor()) return;
-        QString query = askText(this, "Find in files", "Search text:", currentEditor()->textCursor().selectedText(), "Search");
+        QString query = askText(this, "Find in files", "Search in “" + searchFolder() + "”:", currentEditor()->textCursor().selectedText(), "Search");
         if (!query.isEmpty()) searchProject(query, false);
     });
     findInFiles->setShortcuts({QKeySequence("Ctrl+Shift+F"), QKeySequence("Ctrl+Alt+F")});
@@ -1229,8 +1231,12 @@ Window::Window() : m_runner(this)
     for (auto *button : {m_pdfCase, m_pdfWord}) { button->setCheckable(true); button->setAccessibleName(button->toolTip()); }
     m_pdfMatches = new QLabel;
     m_pdfMatches->setMinimumWidth(m_pdfMatches->fontMetrics().horizontalAdvance("00 of 000") + 14); // the buttons keep their place
-    connect(m_pdfFind, &QLineEdit::textEdited, this, [this] { m_pdf->clearSearch(); m_pdfMatches->clear(); }); // the count was for other words
-    auto pdfFind = [this](bool backwards) { findInPdf(backwards); };
+    auto *pdfFindTimer = new QTimer(this); // searches the whole document, so once typing pauses
+    pdfFindTimer->setSingleShot(true);
+    pdfFindTimer->setInterval(300);
+    auto pdfFind = [this, pdfFindTimer](bool backwards) { pdfFindTimer->stop(); findInPdf(backwards); };
+    connect(pdfFindTimer, &QTimer::timeout, this, [pdfFind] { pdfFind(false); });
+    connect(m_pdfFind, &QLineEdit::textEdited, this, [this, pdfFindTimer] { m_pdf->clearSearch(); m_pdfMatches->clear(); pdfFindTimer->start(); }); // the count was for other words
     connect(m_pdfFind, &QLineEdit::returnPressed, this, [pdfFind] { pdfFind(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier); });
     connect(pdfPrevious, &QToolButton::clicked, this, [pdfFind] { pdfFind(true); });
     connect(pdfNext, &QToolButton::clicked, this, [pdfFind] { pdfFind(false); });
@@ -1386,6 +1392,7 @@ Window::Window() : m_runner(this)
     findLayout->addLayout(findRow, 0, 2);
     findLayout->addWidget(m_replace, 1, 1);
     findLayout->addWidget(m_replaceRow, 1, 2);
+    QTimer::singleShot(0, this, [this] { setTabOrder(m_find, m_replace); }); // once both are in the window
     auto incremental = [this]
     {
         // As in VS Code, typing searches again from the start of the current match.
@@ -1693,6 +1700,16 @@ Window::Window() : m_runner(this)
     };
     m_filesButton = segment("Files", "Explorer · Ctrl+Shift+O toggles the side bar", m_files);
     m_outlineButton = segment("Outline", "Outline", m_outline);
+    m_outline->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_outline, &QWidget::customContextMenuRequested, this, [this](const QPoint &at)
+    {
+        QMenu menu(this);
+        auto *labels = menu.addAction("Show labels");
+        labels->setCheckable(true);
+        labels->setChecked(QSettings().value("outlineLabels", true).toBool());
+        connect(labels, &QAction::toggled, this, [this](bool on) { QSettings().setValue("outlineLabels", on); refreshOutline(); });
+        menu.exec(m_outline->viewport()->mapToGlobal(at));
+    });
     connect(m_outline, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item)
     {
         const QString path = item->data(0, Qt::UserRole + 2).toString();
@@ -1813,6 +1830,9 @@ Window::Window() : m_runner(this)
         }
         else if (!openSource(path)) return;
         currentEditor()->goToLine(item->data(0, Qt::UserRole + 1).toInt(), item->data(0, Qt::UserRole + 2).toInt());
+        auto cursor = currentEditor()->textCursor();
+        cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, item->data(0, Qt::UserRole + 3).toInt()); // which one of the line
+        currentEditor()->setTextCursor(cursor);
         currentEditor()->setFocus();
     };
     connect(m_results, &QTreeWidget::itemClicked, this, jumpToResult);
@@ -2141,13 +2161,28 @@ void Window::reloadSource(Editor *editor)
     QTimer::singleShot(8000, this, [this, reloaded] { if (m_status->text() == reloaded) m_status->clear(); });
 }
 
+// A document from outside the open folder is searched with its own project.
+bool Window::searchesWorkspace() const
+{
+    const QString path = currentEditor() ? currentEditor()->property("path").toString() : QString();
+    return !m_workspace.isEmpty() && (path.isEmpty() || path.startsWith(m_workspace + '/'));
+}
+
+QString Window::searchFolder() const
+{
+    if (searchesWorkspace()) return QFileInfo(m_workspace).fileName();
+    const QString path = currentEditor() ? currentEditor()->property("path").toString() : QString();
+    return path.isEmpty() ? "Untitled" : QFileInfo(BuildRunner::rootFile(path)).absoluteDir().dirName();
+}
+
 void Window::searchProject(const QString &query, bool references)
 {
     if (query.isEmpty()) { m_status->setText("Place the cursor on a label or reference"); return; }
     delete m_searchTimer;
     m_results->clear();
     m_searchOrigin = currentEditor();
-    const bool workspace = !references && !m_workspace.isEmpty();
+    const bool workspace = !references && searchesWorkspace();
+    const QString place = references ? QString() : " in “" + searchFolder() + "”";
     bool complete = true;
     const auto files = workspace ? QList<ProjectSource>{} : currentEditor()->projectSources(&complete);
     const QDir base = workspace ? QDir(m_workspace) : QFileInfo(files.first().path).absoluteDir();
@@ -2174,6 +2209,7 @@ void Window::searchProject(const QString &query, bool references)
             item->setData(0, Qt::UserRole, path);
             item->setData(0, Qt::UserRole + 1, line);
             item->setData(0, Qt::UserRole + 2, pos - start);
+            item->setData(0, Qt::UserRole + 3, query.size());
             return true;
         };
         if (references)
@@ -2189,12 +2225,12 @@ void Window::searchProject(const QString &query, bool references)
     };
     m_panel->setCurrentWidget(m_results);
     showPanel();
-    auto finish = [this, query, references](bool complete)
+    auto finish = [this, query, references, place](bool complete)
     {
         const int count = m_results->topLevelItemCount();
         const QString noun = references ? (count == 1 ? "reference" : "references") : (count == 1 ? "match" : "matches");
-        m_results->setHeaderLabel(QString("%1 %2 for “%3”%4").arg(count)
-            .arg(noun, query, complete && count < 5000 ? "" : " (partial results)"));
+        m_results->setHeaderLabel(QString("%1 %2 for “%3”%4%5").arg(count)
+            .arg(noun, query, place, complete && count < 5000 ? "" : " (partial results)"));
     };
     if (!workspace)
     {
@@ -2297,6 +2333,7 @@ void Window::refreshOutline()
     auto *editor = currentEditor();
     if (!editor) return;
     const auto files = editor->projectSources();
+    const bool labels = QSettings().value("outlineLabels", true).toBool();
     const QDir base = QFileInfo(files.first().path).absoluteDir();
     const QIcon icons[] = {plainIcon("tag", "#899391"), plainIcon("doc_text", "#899391"), plainIcon("flag", "#CCA700")}; // label, file, TODO
     for (const auto &file : files)
@@ -2314,6 +2351,7 @@ void Window::refreshOutline()
         QList<QPair<int, QTreeWidgetItem *>> parents;
         for (const auto &entry : Editor::outline(file.text, editor->typst()))
         {
+            if (entry.kind == OutlineEntry::Label && !labels) continue;
             if (entry.kind == OutlineEntry::Section)
                 while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
             auto *item = parents.isEmpty() ? new QTreeWidgetItem(group) : new QTreeWidgetItem(parents.last().second);

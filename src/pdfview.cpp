@@ -189,6 +189,7 @@ PdfView::PdfView(QWidget *parent) : QAbstractScrollArea(parent), m_renderer(new 
         layoutPages();
         if (m_places.contains(m_path)) setPlace(m_places.take(m_path)); // back to a document seen before
         emit documentReady(m_sizes.size());
+        emit pageChanged(currentPage()); // now that the page box knows the number of pages
         if (m_pendingSync && m_pendingSync->generation == generation)
         {
             const PendingSync sync = *m_pendingSync;
@@ -301,6 +302,7 @@ void PdfView::open(const QString &path)
     {
         if (!m_pages.isEmpty() && !m_presenting) m_places.insert(m_path, place());
         m_back.clear();
+        if (hadPath || m_places.contains(path)) m_zoom = m_places.value(path).zoom; // each document its own
     }
     m_path = path;
     ++m_loadGeneration;
@@ -394,6 +396,8 @@ void PdfView::setPresentation(bool on)
 {
     m_presenting = on;
     m_presentingSince.start();
+    m_blank = false;
+    m_slideNumber.clear();
     if (on) { clearSyncMark(); m_pendingSync.reset(); }
     setVerticalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
     setHorizontalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
@@ -442,6 +446,7 @@ void PdfView::paintEvent(QPaintEvent *)
 {
     QPainter painter(viewport());
     painter.fillRect(viewport()->rect(), m_presenting ? QColor(Qt::black) : themeColor("#161D1C"));
+    if (m_presenting && m_blank) return;
     if (m_pages.isEmpty())
     {
         painter.setPen(themeColor("#BEC9C6"));
@@ -620,7 +625,7 @@ PdfView::Place PdfView::place() const
     const int top = verticalScrollBar()->value();
     int page = 0;
     while (page < m_pages.size() && m_pages[page].bottom() <= top) ++page;
-    return {page, page < m_pages.size() ? (top - m_pages[page].top()) / m_pages[page].height() : 0};
+    return {page, page < m_pages.size() ? (top - m_pages[page].top()) / m_pages[page].height() : 0, m_zoom};
 }
 
 void PdfView::setPlace(const Place &place)
@@ -901,6 +906,7 @@ void PdfView::mousePressEvent(QMouseEvent *event)
     setFocus();
     if (m_presenting && event->button() == Qt::LeftButton)
     {
+        if (std::exchange(m_blank, false)) { viewport()->update(); return; }
         // The second half of a double-click on Present is not a step.
         if (m_presentingSince.elapsed() > QApplication::doubleClickInterval()) showSlide(m_slide + 1);
         return;
@@ -976,7 +982,14 @@ void PdfView::mouseDoubleClickEvent(QMouseEvent *event)
 void PdfView::keyPressEvent(QKeyEvent *event)
 {
     if (event->matches(QKeySequence::Copy)) { copySelection(); return; }
+    if (m_presenting && std::exchange(m_blank, false) && event->key() != Qt::Key_Escape) { viewport()->update(); return; } // any key brings the slide back
     if (m_presenting)
+    {
+        // A number and Enter go to that slide, B or . shows a black screen.
+        const QString digit = event->text();
+        if (digit.size() == 1 && digit[0] >= '0' && digit[0] <= '9') { m_slideNumber = (m_slideNumber + digit).right(5); return; }
+        const int number = std::exchange(m_slideNumber, QString()).toInt();
+        if (number > 0 && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) { showSlide(number - 1); return; }
         switch (event->key())
         {
         case Qt::Key_Right: case Qt::Key_Down: case Qt::Key_PageDown: case Qt::Key_Space: case Qt::Key_Return: case Qt::Key_N:
@@ -986,8 +999,10 @@ void PdfView::keyPressEvent(QKeyEvent *event)
         case Qt::Key_Home: showSlide(0); return;
         case Qt::Key_End: showSlide(int(m_sizes.size()) - 1); return;
         case Qt::Key_Escape: close(); return;
+        case Qt::Key_B: case Qt::Key_Period: m_blank = true; viewport()->update(); return;
         default: break;
         }
+    }
     QAbstractScrollArea::keyPressEvent(event);
 }
 

@@ -145,7 +145,7 @@ int main(int argc, char **argv)
         QLabel#welcomeName { color:#81D5CC; }
         QLabel#welcomeKey { color:#BEC9C6; }
         QFrame#selectionBar { background:#252B2A; border:1px solid #3F4947; border-radius:8px; }
-        QFrame#selectionBar QToolButton { padding:0; min-width:26px; max-width:26px; min-height:24px; max-height:24px; border-radius:4px; font-weight:bold; }
+        QFrame#selectionBar QToolButton { padding:0; min-width:26px; max-width:26px; min-height:24px; max-height:24px; border-radius:4px; }
         QFrame#paletteBox { background:#252B2A; border:1px solid #3F4947; border-radius:8px; }
         QFrame#paletteBox QLineEdit { background:transparent; border:0; border-bottom:1px solid #3F4947; border-radius:0; padding:9px 12px; font-size:14px; }
         QLabel#paletteScope { color:#BEC9C6; font-size:11px; padding:6px 12px 0 12px; }

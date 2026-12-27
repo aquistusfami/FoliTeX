@@ -145,12 +145,14 @@ private slots:
 private:
     void layoutPages();
     void relayout();
-    struct Place { int page = 0; double share = 0; }; // what is at the top of the view
+    struct Place { int page = 0; double share = 0; double zoom = 1; }; // what is at the top of the view
     Place place() const;
     void setPlace(const Place &place);
     QHash<QString, Place> m_places; // of the documents shown before
     QList<Place> m_back;
     QElapsedTimer m_presentingSince;
+    bool m_blank = false; // a black screen while presenting
+    QString m_slideNumber; // digits typed before Enter
     void resetDocument();
     void applyDpi();
     void nextTile();

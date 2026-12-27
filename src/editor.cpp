@@ -56,17 +56,18 @@ QString codeOf(const QString &line)
     return line;
 }
 
-static bool bracketsBalanced(const QString &line, QChar open, QChar close)
+static bool bracketsBalanced(const QString &line, QChar open)
 {
-    QString code = codeOf(line);
-    int balance = 0;
+    const QString code = codeOf(line);
+    QString waiting;
     for (int i = 0; i < code.size(); ++i)
     {
-        if (code[i] == '\\') { ++i; continue; }
-        if (code[i] == open) ++balance;
-        else if (code[i] == close) --balance;
+        if (code[i] == '\\') ++i;
+        else if (QString("([{").contains(code[i])) waiting += code[i];
+        // Round and square ones may close each other: [0,1).
+        else if (code[i] == '}' ? waiting.endsWith('{') : QString(")]").contains(code[i]) && !waiting.isEmpty() && !waiting.endsWith('{')) waiting.chop(1);
     }
-    return balance <= 0;
+    return !waiting.contains(open);
 }
 
 static const QStringList builtinCommands = {
@@ -960,7 +961,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
             QFont italic = button->font();
             italic.setItalic(true);
             button->setFont(italic);
-            button->setStyleSheet("font-style:italic;");
+            button->setStyleSheet("QToolButton { font-style:italic; }"); // not its tooltip
         }
         else if (QString(label) == "T")
         {
@@ -969,8 +970,9 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
             fixed.setStyleHint(QFont::Monospace);
             fixed.setFixedPitch(true);
             button->setFont(fixed);
-            button->setStyleSheet("font-family:monospace;");
+            button->setStyleSheet("QToolButton { font-family:monospace; }");
         }
+        else if (QString(label) == "B") button->setStyleSheet("QToolButton { font-weight:bold; }");
         button->setFocusPolicy(Qt::NoFocus); // the selection and focus stay in the editor
         connect(button, &QToolButton::clicked, this, [this, text = QString::fromUtf8(text)]
         {
@@ -983,6 +985,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     }
     auto *ask = new QToolButton;
     ask->setText("Ask");
+    ask->setStyleSheet("QToolButton { min-width:40px; max-width:40px; }"); // a word, not a letter
     ask->setToolTip("Ask the coding agent about the selection · Ctrl+L");
     ask->setFocusPolicy(Qt::NoFocus);
     connect(ask, &QToolButton::clicked, this, [this] { m_selectionBar->hide(); emit agentRequested(); });
@@ -1041,6 +1044,7 @@ void Editor::complete(const QString &text)
     }
     cursor.insertText(text);
     if (closed) cursor.movePosition(QTextCursor::Right);
+    if (closed && m_context == Context::Citation) m_citeEnd = cursor.position();
     setTextCursor(cursor);
 }
 
@@ -1325,6 +1329,8 @@ void Editor::updateCompletion(bool request)
         return key;
     };
     std::sort(words.begin(), words.end(), [&name](const QString &a, const QString &b) { return name(a) < name(b); });
+    if (m_context == Context::Reference && match.captured().contains("eqref")) // equations first
+        std::stable_partition(words.begin(), words.end(), [](const QString &label) { return label.startsWith("eq"); });
     words.removeDuplicates();
     auto *model = static_cast<QStringListModel *>(m_completion->model());
     if (model->stringList() != words) model->setStringList(words);
@@ -1394,13 +1400,26 @@ void Editor::keyPressEvent(QKeyEvent *event)
         if (typed == "$" && typeDollar()) return;
         if (typed == "\"" && cursor.hasSelection() && !typst() && !rawText(cursor.block())) { insertTemplate("``\u2022''"); return; }
         if (typeDelimiter(typed[0])) return;
+        // A half-open interval: [0,1) takes the place of the ] written ahead.
+        if (mixedInterval(typed[0], next))
+        {
+            cursor.beginEditBlock();
+            cursor.deleteChar();
+            cursor.insertText(typed);
+            cursor.endEditBlock();
+            m_completion->popup()->hide();
+            return;
+        }
+        // The next key of \\cite{one,two}, after a suggestion that ended the argument.
+        if (typed == "," && previous == '}' && std::exchange(m_citeEnd, -1) == cursor.position()) moveCursor(QTextCursor::PreviousCharacter);
         int open = opening.indexOf(typed[0]);
         int close = closing.indexOf(typed[0]);
         if (close >= 0 && next == typed[0] && !cursor.hasSelection() && !escaped(document(), cursor.position())
-            && bracketsBalanced(cursor.block().text(), opening[close], typed[0]))
+            && bracketsBalanced(cursor.block().text(), opening[close]))
         {
             moveCursor(QTextCursor::NextCharacter);
             m_completion->popup()->hide(); // its prefix ends before the bracket
+            dropSecondCloser();
             if (typed == "}") dropSecondEnd();
             return;
         }
@@ -1495,6 +1514,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
     }
     bool request = event->key() == Qt::Key_Space && control;
     if (!request) QTextEdit::keyPressEvent(event);
+    if (typed.size() == 1 && !request) dropSecondCloser();
     // Suggestions follow typing only, not Shift or the arrows beside a finished command.
     if (request || typed.trimmed().size() == 1 || (event->key() == Qt::Key_Backspace && m_completion->popup()->isVisible())) updateCompletion(request);
     else if (event->key() != Qt::Key_Shift && event->key() != Qt::Key_Control && event->key() != Qt::Key_Alt && event->key() != Qt::Key_AltGr)
@@ -1889,6 +1909,8 @@ void Editor::showSelectionBar()
     if (!selectionBarEnabled || !cursor.hasSelection()) { m_selectionBar->hide(); return; }
     QTextCursor start(document());
     start.setPosition(cursor.selectionStart());
+    // A double-clicked command name is code, not text to format.
+    if (cursor.selectionStart() > 0 && document()->characterAt(cursor.selectionStart() - 1) == '\\' && !cursor.selectedText().contains(' ')) { m_selectionBar->hide(); return; }
     const QRect line = cursorRect(start);
     m_selectionBar->adjustSize();
     int x = std::clamp(line.left() - 8, 4, std::max(4, viewport()->width() - m_selectionBar->width() - 4));
@@ -2059,6 +2081,8 @@ QPixmap Editor::preview(int position)
         if (std::any_of(formula.cbegin(), formula.cend(), [](QChar c) { return c.unicode() > 127; })) source += "\\usepackage[T5]{fontenc}\n";
         source += "\\usepackage{" + packages.join(',') + "}\n";
         for (auto it = definition.globalMatch(preamble); it.hasNext();) source += it.next().captured(0) + '\n';
+        // Its number in the document is not known here, and "(1)" would be wrong.
+        source += "\\makeatletter\\def\\tagform@#1{}\\def\\@eqnnum{}\\makeatother\n";
         source += "\\begin{document}\n" + formula + "\n\\end{document}\n";
     }
     QString key = formula.isEmpty() ? image + '\n' + QFileInfo(image).lastModified().toString(Qt::ISODateWithMs) : source;

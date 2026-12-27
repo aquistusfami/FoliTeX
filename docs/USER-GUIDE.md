@@ -100,7 +100,8 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
   with Jump to source. On beamer slides Jump to source lands on the clicked word.
 - File → Save PDF as… copies the PDF out of the build folder, to send or print.
 - Present the PDF full screen (Shift+F5) from the page in view: arrows, Space, clicks or
-  the wheel change slides; Esc or right-click → End presentation ends.
+  the wheel change slides, a number and Enter go to a slide, B shows a black screen; Esc or
+  right-click → End presentation ends.
 - The bar above the PDF names the file. A document of another project that has no PDF yet
   shows none, until you build it.
 - Background rendering at the display's native pixel density with a bounded image
