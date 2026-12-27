@@ -77,6 +77,10 @@ private slots:
     void editorCommentUndo();
     void completionAndSnippets();
     void editorAidsAndOutline();
+    void typingAids();
+    void projectWords();
+    void listsAndUndo();
+    void picturesAndFileNames();
     void pasteIsOneUndoStep();
     void escapedBrackets();
     void completionIgnoresComments();
@@ -750,7 +754,7 @@ void Tests::completionAndSnippets()
     QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
     QVERIFY(completer->popup()->isVisible());
     accept();
-    QCOMPARE(editor.toPlainText(), "  \\begin{itemize}\n      \n  \\end{itemize}");
+    QCOMPARE(editor.toPlainText(), "  \\begin{itemize}\n      \\item \n  \\end{itemize}");
     QCOMPARE(editor.textCursor().blockNumber(), 1);
 
     editor.setPlainText("\\newcommand{\\vect}[1]{#1}\n\\label{fig:one}\n\\ref{fi");
@@ -880,6 +884,315 @@ void Tests::bibliographyRefresh()
     QVERIFY(keys.contains("newKey") && !keys.contains("oldKey"));
     QVERIFY(QFile::remove(path));
     QVERIFY(offered().isEmpty());
+}
+
+// What the editor writes on its own while LaTeX is typed.
+void Tests::typingAids()
+{
+    Editor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *completer = editor.findChild<QCompleter *>();
+    const auto set = [&](const QString &text) // | is the cursor
+    {
+        QTest::keyClick(&editor, Qt::Key_Escape); // leaves the last snippet
+        editor.setPlainText(QString(text).remove('|'));
+        auto cursor = editor.textCursor();
+        cursor.setPosition(int(text.indexOf('|')));
+        editor.setTextCursor(cursor);
+    };
+    const auto now = [&] { return editor.toPlainText().insert(editor.textCursor().position(), '|'); };
+    const auto type = [&](const QString &text) { QTest::keyClicks(&editor, text); completer->popup()->hide(); };
+    const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(&editor, k, m); };
+
+    // Dollars.
+    set("Let |"); type("$x$ and $$y$$.");
+    QCOMPARE(now(), "Let $x$ and $$y$$.|");
+    set("|"); type("$"); QCOMPARE(now(), "$|$"); key(Qt::Key_Backspace); QCOMPARE(now(), "|");
+    set("$x$|$y$"); key(Qt::Key_Backspace); QCOMPARE(now(), "$x|$y$");
+    set("|word"); type("$"); QCOMPARE(now(), "$|word");
+    set("costs \\|"); type("$"); QCOMPARE(now(), "costs \\$|");
+    set("% |"); type("$"); QCOMPARE(now(), "% $|");
+    set("$a +\nb|"); type("$"); QCOMPARE(now(), "$a +\nb$|");
+    set("\\begin{lstlisting}\n|\n\\end{lstlisting}"); type("$(\\("); QCOMPARE(editor.toPlainText().section('\n', 1, 1), "$(\\()");
+    set("x|"); editor.selectAll(); type("$"); QCOMPARE(editor.toPlainText(), "$x$");
+    set("said|"); editor.selectAll(); type("\""); QCOMPARE(editor.toPlainText(), "``said''");
+
+    // Delimiters with a closing half, which Tab or typing it steps over.
+    set("|"); type("\\(x\\) y"); QCOMPARE(now(), "\\(x\\) y|");
+    set("|"); type("\\left(x"); QCOMPARE(now(), "\\left(x|\\right)"); key(Qt::Key_Tab); QCOMPARE(now(), "\\left(x\\right)|");
+    set("|"); type("\\left\\{x"); QCOMPARE(now(), "\\left\\{x|\\right\\}");
+    set("a \\\\|"); type("["); QCOMPARE(now(), "a \\\\[|]");
+    set("|"); type("\\["); key(Qt::Key_Return); QCOMPARE(now(), "\\[\n    |\n\\]");
+    set("  \\foo{|}"); key(Qt::Key_Return); QCOMPARE(now(), "  \\foo{\n      |\n  }");
+
+    // A snippet inside a snippet comes back to the outer one.
+    set("|"); editor.insertTemplate("\\frac{•}{•}"); editor.insertTemplate("\\sqrt{•}"); type("a");
+    key(Qt::Key_Tab); QCOMPARE(now(), "\\frac{\\sqrt{a}|}{}"); key(Qt::Key_Tab); QCOMPARE(now(), "\\frac{\\sqrt{a}}{|}");
+    set("|"); editor.insertTemplate("\\frac{•}{•}"); editor.insertTemplate("\\alpha"); key(Qt::Key_Tab); QCOMPARE(now(), "\\frac{\\alpha}{|}");
+
+    set("|\n"); editor.insertTemplate("\\frac{•}{•}"); key(Qt::Key_Down); key(Qt::Key_Tab); QCOMPARE(now(), "\\frac{}{}\n    |");
+
+    // Enter closes a new environment, once.
+    set("  \\begin{enumerate}[a)]|"); key(Qt::Key_Return);
+    QCOMPARE(now(), "  \\begin{enumerate}[a)]\n      \\item |\n  \\end{enumerate}");
+    set("\\begin{quote}|\nx\n\\end{quote}"); key(Qt::Key_Return); QCOMPARE(now(), "\\begin{quote}\n|\nx\n\\end{quote}");
+
+    // Suggestions keep out of the way of Shift, the arrows and Enter once a command is complete.
+    set("\\hline|"); key(Qt::Key_Shift); key(Qt::Key_Left); QVERIFY(!completer->popup()->isVisible());
+    set("|"); QTest::keyClicks(&editor, "\\hline"); QVERIFY(completer->popup()->isVisible());
+    QTest::keyClick(completer->popup(), Qt::Key_Return); QCOMPARE(now(), "\\hline\n|");
+    set("|"); QTest::keyClicks(&editor, "\\hlin"); QTest::keyClick(completer->popup(), Qt::Key_Return); QCOMPARE(now(), "\\hline|");
+
+    // Rows and cells.
+    set("\\begin{tabular}{l|r}\n\\end{tabular}"); // the bar of the column specification is the cursor mark here
+    key(Qt::Key_End); key(Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(now(), "\\begin{tabular}{lr}\n    | &  \\\\\n\\end{tabular}");
+    type("a"); key(Qt::Key_Tab); type("b"); key(Qt::Key_Tab); key(Qt::Key_Tab); type("c");
+    QCOMPARE(now(), "\\begin{tabular}{lr}\n    a & b \\\\\n    c| &  \\\\\n\\end{tabular}");
+    key(Qt::Key_Escape); key(Qt::Key_Backtab); QCOMPARE(editor.textCursor().selectedText(), "b");
+    key(Qt::Key_Tab); QCOMPARE(editor.textCursor().selectedText(), "c");
+    set("\\begin{align}\n    a &= b|\n\\end{align}"); key(Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(now(), "\\begin{align}\n    a &= b \\\\\n    | & \n\\end{align}");
+    set("\\begin{tabular}{ll}\n  a & b \\\\\n  \\hline|\n\\end{tabular}"); key(Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(now(), "\\begin{tabular}{ll}\n  a & b \\\\\n  \\hline\n  | &  \\\\\n\\end{tabular}");
+    set("A \\& B & C|"); key(Qt::Key_Tab); QCOMPARE(now(), "A \\& B & C  |"); // not in a table
+
+    set("\\begin{tabular}{lll}\n  a & bbb & \\textbf{x & y} \\\\ % one\n    \\hline\n  dddd|&e&f\\\\[2pt]\n  \\multicolumn{3}{c}{all} \\\\\n\\end{tabular}");
+    QVERIFY(editor.alignColumns());
+    QCOMPARE(editor.toPlainText(), "\\begin{tabular}{lll}\n  a    & bbb & \\textbf{x & y} \\\\ % one\n    \\hline\n  dddd & e   & f              \\\\[2pt]\n  \\multicolumn{3}{c}{all} \\\\\n\\end{tabular}");
+    const QString aligned = editor.toPlainText();
+    QVERIFY(editor.alignColumns());
+    QCOMPARE(editor.toPlainText(), aligned);
+    set("no | table"); QVERIFY(!editor.alignColumns());
+
+    // Copied cells.
+    QCOMPARE(Editor::cellsOf("a\tb\r\n\"x\ty\"\t2\n"), (QList<QStringList>{{"a", "b"}, {"x\ty", "2"}}));
+    QCOMPARE(Editor::cellsOf("a,\"b, \"\"c\"\"\"\n1,2"), (QList<QStringList>{{"a", "b, \"c\""}, {"1", "2"}}));
+    QVERIFY(Editor::cellsOf("Dear all,\nthanks, really").isEmpty());
+    set("|"); QVERIFY(editor.pasteAsLatex("R&D grew 5% to $3,\nsee a_b")); QCOMPARE(editor.toPlainText(), "R\\&D grew 5\\% to \\$3,\nsee a\\_b");
+    // The list goes away with the closing brace, so Enter is Enter.
+    set("|"); QTest::keyClicks(&editor, "\\begin{align}"); QVERIFY(!completer->popup()->isVisible()); key(Qt::Key_Return);
+    QCOMPARE(now(), "\\begin{align}\n    |\n\\end{align}");
+    set("\\begin{tabular|"); key(Qt::Key_Space, Qt::ControlModifier); QCOMPARE(completer->currentCompletion(), "tabular{\u2022}");
+    QVERIFY(Editor::cellsOf("one line of text").isEmpty());
+    set("|"); QVERIFY(editor.insertCells(Editor::cellsOf("Item\tCost\nR&D\t5\n50%\t12.5")));
+    QCOMPARE(editor.toPlainText(), "\\begin{tabular}{lr}\n    \\hline\n    Item & Cost \\\\\n    \\hline\n    R\\&D & 5    \\\\\n    50\\% & 12.5 \\\\\n    \\hline\n\\end{tabular}");
+    set("\\usepackage{array, booktabs}\n|"); editor.insertTable(2, 2, true);
+    QVERIFY(editor.toPlainText().contains("\\toprule\n         &  \\\\\n        \\midrule"));
+    QCOMPARE(editor.textCursor().block().text().trimmed(), "\\caption{}");
+
+    // Environments.
+    set("\\begin{align}\n  \\begin{aligned}\n  x\n  \\end{aligned}\n  |y\n\\end{align}");
+    QCOMPARE(editor.environmentName(), "align"); QVERIFY(editor.renameEnvironment("gather*"));
+    QCOMPARE(now(), "\\begin{gather*}\n  \\begin{aligned}\n  x\n  \\end{aligned}\n  |y\n\\end{gather*}");
+    set("  one\n  two|"); editor.selectAll(); editor.wrapInEnvironment("itemize");
+    QCOMPARE(editor.toPlainText(), "  \\begin{itemize}\n      \\item one\n      \\item two\n  \\end{itemize}");
+    editor.undoText(); QCOMPARE(editor.toPlainText(), "  one\n  two");
+
+    // Whole lines.
+    set("a\nb|b\nc"); editor.moveLines(-1); QCOMPARE(now(), "b|b\na\nc"); editor.moveLines(-1); QCOMPARE(now(), "b|b\na\nc");
+    editor.moveLines(1); editor.moveLines(1); QCOMPARE(now(), "a\nc\nb|b"); editor.undoText(); QCOMPARE(editor.toPlainText(), "a\nbb\nc");
+    set("a\nb|b"); editor.duplicateLines(); QCOMPARE(now(), "a\nbb\nb|b");
+    set("a\nb|b\nc"); editor.deleteLines(); QCOMPARE(now(), "a\n|c"); editor.deleteLines(); QCOMPARE(now(), "a|"); editor.deleteLines(); QCOMPARE(now(), "|");
+}
+
+// Commands, environments and included files answer Go to definition; other projects stay out of the suggestions.
+void Tests::projectWords()
+{
+    QTemporaryDir dir;
+    QVERIFY(QDir(dir.path()).mkpath("a") && QDir(dir.path()).mkpath("b"));
+    write(dir.filePath("a/main.tex"), "\\documentclass{article}\n% \\newcommand{\\norm}{no}\n\\newcommand{\\norm}[1]{|#1|}\n\\newtheorem{claim}{Claim}\n\\input{part}\n");
+    write(dir.filePath("a/part.tex"), "% !TeX root = main.tex\n$\\norm{x}$ \\label{one}\n\\begin{claim}\\end{claim}\n\\ref{");
+    write(dir.filePath("b/main.tex"), "\\documentclass{article}\n\\label{other}\n");
+    Window window;
+    window.show();
+    QVERIFY(window.openSource(dir.filePath("b/main.tex")));
+    QVERIFY(window.openSource(dir.filePath("a/part.tex")));
+    auto *editor = window.currentEditor();
+    const auto at = [&](int line, int column)
+    {
+        auto cursor = editor->textCursor();
+        cursor.setPosition(editor->document()->findBlockByNumber(line).position() + column);
+        editor->setTextCursor(cursor);
+        QString path;
+        int found = 0;
+        return editor->definitionAt(path, found) ? QFileInfo(path).fileName() + ':' + QString::number(found) : QString();
+    };
+    QCOMPARE(at(1, 3), "main.tex:3");
+    QCOMPARE(at(2, 9), "main.tex:4");
+    editor->moveCursor(QTextCursor::End);
+    QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
+    auto *completer = editor->findChild<QCompleter *>();
+    QCOMPARE(completer->completionCount(), 1);
+    QCOMPARE(completer->currentCompletion(), "one");
+    completer->popup()->hide();
+    QVERIFY(window.openSource(dir.filePath("a/main.tex")));
+    editor = window.currentEditor();
+    QCOMPARE(at(4, 9), "part.tex:1");
+    QCOMPARE(at(0, 3), "");
+}
+
+// Tab, Shift+Tab and Shift+Enter in lists, and one undo step for everything the editor writes.
+void Tests::listsAndUndo()
+{
+    Editor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *completer = editor.findChild<QCompleter *>();
+    const auto now = [&] { return editor.toPlainText().insert(editor.textCursor().position(), '|'); };
+    // Runs an action from a text with | as the cursor, then undoes and redoes it.
+    const auto check = [&](const char *name, const QString &from, const QString &to, auto action, int steps = 1)
+    {
+        QTest::keyClick(&editor, Qt::Key_Escape);
+        completer->popup()->hide();
+        editor.setPlainText(QString(from).remove('|'));
+        auto cursor = editor.textCursor();
+        cursor.setPosition(int(from.indexOf('|')));
+        const int other = int(from.lastIndexOf('|')) - 1; // a second | is the other end of a selection
+        if (from.count('|') == 2) cursor.setPosition(other, QTextCursor::KeepAnchor);
+        editor.setTextCursor(cursor);
+        action();
+        completer->popup()->hide();
+        QCoreApplication::processEvents(); // the wrap indents settle
+        completer->popup()->hide();
+        const QString done = to.contains('|') ? now() : editor.toPlainText();
+        if (done != to) return QString("%1: gave\n%2\nnot\n%3").arg(name, done, to);
+        const QString text = editor.toPlainText(), before = QString(from).remove('|');
+        for (int round = 0; round < 2 && steps; ++round)
+        {
+            for (int i = 0; i < steps; ++i) editor.undoText();
+            QCoreApplication::processEvents();
+            if (editor.toPlainText() != before) return QString("%1: undo %2 gave\n%3").arg(name).arg(round).arg(editor.toPlainText());
+            const int at = editor.textCursor().blockNumber(), was = int(before.left(from.indexOf('|')).count('\n'));
+            if (std::abs(at - was) > int(before.count('\n', Qt::CaseSensitive)) / 2 + 1) return QString("%1: undo left the cursor on line %2").arg(name).arg(at);
+            for (int i = 0; i < steps; ++i) editor.redoText();
+            QCoreApplication::processEvents();
+            if (editor.toPlainText() != text) return QString("%1: redo %2 gave\n%3").arg(name).arg(round).arg(editor.toPlainText());
+        }
+        return QString();
+    };
+    QStringList wrong;
+#define ROUND(...) if (const QString fault = check(__VA_ARGS__); !fault.isEmpty()) wrong << fault
+    const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { return [&editor, k, m] { QTest::keyClick(&editor, k, m); }; };
+    const auto type = [&](const QString &text) { return [&editor, text] { QTest::keyClicks(&editor, text); }; };
+    const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier);
+
+    const QString nested = "\\begin{itemize}\n  \\item one\n    \\begin{itemize}\n      \\item tw|o\n    \\end{itemize}\n\\end{itemize}";
+    const QString flat = "\\begin{itemize}\n  \\item one\n  \\item tw|o\n\\end{itemize}";
+    ROUND("nest", flat, nested, tab);
+    ROUND("unnest", nested, flat, back);
+    ROUND("first item only indents", "\\begin{itemize}\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item     |\n\\end{itemize}", tab);
+    ROUND("nest joins the list above",
+        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item c|\n    more\n  \\item d\n\\end{itemize}",
+        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item c|\n        more\n    \\end{itemize}\n  \\item d\n\\end{itemize}", tab);
+    ROUND("unnest from the middle",
+        "\\begin{itemize}\n  \\item a\n    \\begin{enumerate}[i.]\n      \\item b\n      \\item |c\n      \\item d\n    \\end{enumerate}\n\\end{itemize}",
+        "\\begin{itemize}\n  \\item a\n    \\begin{enumerate}[i.]\n      \\item b\n    \\end{enumerate}\n  \\item |c\n    \\begin{enumerate}[i.]\n      \\item d\n    \\end{enumerate}\n\\end{itemize}", back);
+    ROUND("empty item leaves the inner list",
+        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item |\n    \\end{itemize}\n\\end{itemize}",
+        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item |\n\\end{itemize}", next);
+    ROUND("empty item leaves the list", "  \\begin{itemize}\n    \\item a\n    \\item |\n  \\end{itemize}\nx", "  \\begin{itemize}\n    \\item a\n  \\end{itemize}\n  |\nx", next);
+    ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", next);
+    ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", next);
+    // Tab in the other environments: spaces up to the next column, whole selected lines, cells.
+    ROUND("text in a centre", "\\begin{center}\n|x\n\\end{center}", "\\begin{center}\n    |x\n\\end{center}", tab);
+    ROUND("selected items", "\\begin{itemize}\n|\\item a\n\\item b|\n\\end{itemize}", "\\begin{itemize}\n    \\item a\n    \\item b\n\\end{itemize}", tab);
+    ROUND("raw text", "\\begin{verbatim}\n\\item a\n|\\item b\n\\end{verbatim}", "\\begin{verbatim}\n\\item a\n    |\\item b\n\\end{verbatim}", tab);
+
+    ROUND("new row", "\\begin{tabular}{ll}\n  a & b|\n\\end{tabular}", "\\begin{tabular}{ll}\n  a & b \\\\\n  | &  \\\\\n\\end{tabular}", next);
+    ROUND("row by Tab", "\\begin{tabular}{ll}\n  a & b| \\\\\n\\end{tabular}", "\\begin{tabular}{ll}\n  a & b \\\\\n  | &  \\\\\n\\end{tabular}", tab);
+    ROUND("align columns", "\\begin{tabular}{ll}\n  a|&b\\\\\n  ccc&d\\\\\n  e&f\\\\\n\\end{tabular}", "\\begin{tabular}{ll}\n  a   & b \\\\\n  ccc & d \\\\\n  e   & f \\\\\n\\end{tabular}", [&] { editor.alignColumns(); });
+    ROUND("cells", "x|", "x\\begin{tabular}{ll}\n    \\hline\n    a & b \\\\\n    \\hline\n\\end{tabular}", [&] { editor.insertCells(Editor::cellsOf("a\tb")); });
+    ROUND("table", "|", "\\begin{tabular}{l}\n    \\hline\n    | \\\\\n    \\hline\n     \\\\\n    \\hline\n\\end{tabular}", [&] { editor.insertTable(2, 1, false); });
+    ROUND("rename", "\\begin{a}\n|\n\\end{a}", "\\begin{bb}\n|\n\\end{bb}", [&] { editor.renameEnvironment("bb"); });
+    ROUND("wrap", "|a\nb|", "\\begin{quote}\n    a\n    b\n\\end{quote}", [&] { editor.wrapInEnvironment("quote"); });
+    ROUND("move up", "a\nb\nc|", "a\nc|\nb", [&] { editor.moveLines(-1); });
+    ROUND("move down at the end", "a\nb\nc|", "a\nb\nc|", [&] { editor.moveLines(1); }, 0);
+    ROUND("move two down", "|a\nb|\nc", "c\na\nb", [&] { editor.moveLines(1); });
+    ROUND("duplicate", "a|\nb", "a\na|\nb", [&] { editor.duplicateLines(); });
+    ROUND("delete", "a\nb|\nc", "a\n|c", [&] { editor.deleteLines(); });
+    ROUND("comment", "|a\nb|", "% a\n% b", [&] { editor.toggleComment(); });
+    ROUND("indent", "|a\nb|", "    a\n    b", tab);
+    ROUND("outdent", "|    a\n    b|", "a\nb", back);
+    ROUND("enter", "  a|", "  a\n  |", key(Qt::Key_Return));
+    ROUND("enter closes", "\\begin{itemize}|", "\\begin{itemize}\n    \\item |\n\\end{itemize}", key(Qt::Key_Return));
+    ROUND("enter in braces", "\\a{|}", "\\a{\n    |\n}", key(Qt::Key_Return));
+    ROUND("close environment", "\\begin{a}\n|", "\\begin{a}\n\\end{a}|", [&] { editor.closeEnvironment(); });
+    ROUND("dollars", "a |", "a $|$", type("$"));
+    ROUND("dollars around", "|a b|", "$a b$|", type("$"));
+    ROUND("quotes around", "|a b|", "``a b''|", type("\""));
+    ROUND("brackets around", "|a b|", "(a b)|", type("("));
+    ROUND("\\left", "\\left|", "\\left(|\\right)", type("("));
+    ROUND("delete a pair", "a $|$", "a |", key(Qt::Key_Backspace));
+    ROUND("bold", "|a b|", "\\textbf{a b}|", [&] { editor.insertTemplate("\\textbf{•}"); });
+    ROUND("replace all", "|a a", "b b", [&] { editor.replaceAll("a", "b"); });
+    ROUND("completion", "\\begin{itemi|", "\\begin{itemize}\n    \\item |\n\\end{itemize}", [&]
+    {
+        QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
+        QTest::keyClick(completer->popup(), Qt::Key_Return);
+    });
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n\n")));
+    // Typed text comes back word by word or whole, but always to the same text.
+    ROUND("several", "|", "\\begin{itemize}\n    \\item a\n    \\item b|\n\\end{itemize}", [&]
+    {
+        type("\\begin{itemize}")(); completer->popup()->hide(); key(Qt::Key_Return)(); type("a")(); next(); type("b")();
+    }, 0);
+    while (editor.document()->isUndoAvailable()) editor.undoText();
+    QCOMPARE(editor.toPlainText(), "");
+    while (editor.document()->isRedoAvailable()) editor.redoText();
+    QCOMPARE(editor.toPlainText(), "\\begin{itemize}\n    \\item a\n    \\item b\n\\end{itemize}");
+    // After undoing a snippet Tab is Tab again.
+    ROUND("undone snippet", "|", "\\frac{|}{}", [&] { editor.insertTemplate("\\frac{•}{•}"); });
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n\n")));
+    editor.undoText(); tab();
+    QCOMPARE(now(), "    |");
+#undef ROUND
+}
+
+void Tests::picturesAndFileNames()
+{
+    QTemporaryDir dir;
+    QVERIFY(QDir(dir.path()).mkpath("chapters") && QDir(dir.path()).mkpath("images"));
+    write(dir.filePath("main.tex"), "\\input{chapters/one}\n");
+    write(dir.filePath("chapters/one.tex"), "% !TeX root = ../main.tex\n");
+    write(dir.filePath("refs.bib"), "");
+    QImage picture(8, 8, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    QVERIFY(picture.save(dir.filePath("images/plot.png")));
+    Editor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *completer = editor.findChild<QCompleter *>();
+    const auto offered = [&](const QString &text)
+    {
+        editor.setPlainText(text);
+        editor.moveCursor(QTextCursor::End);
+        QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
+        const bool shown = completer->popup()->isVisible();
+        const QString first = shown ? completer->currentCompletion() : QString();
+        completer->popup()->hide();
+        return first;
+    };
+    QSignalSpy notices(&editor, &Editor::notice);
+    QApplication::clipboard()->setImage(picture);
+    editor.paste(); // no folder yet
+    QCOMPARE(notices.size(), 1);
+    QVERIFY(editor.toPlainText().isEmpty());
+
+    editor.setProperty("path", dir.filePath("chapters/one.tex"));
+    QCOMPARE(offered("\\includegraphics[width=3cm]{im"), "images/plot.png");
+    QCOMPARE(offered("\\input{"), "main");
+    QCOMPARE(offered("\\bibliography{r"), "refs");
+    QCOMPARE(offered("\\addbibresource{r"), "refs.bib");
+    editor.clear();
+    editor.paste();
+    QVERIFY(QFileInfo::exists(dir.filePath("images/image.png")));
+    QVERIFY(editor.toPlainText().contains("{images/image.png}"));
+    QCOMPARE(editor.textCursor().block().text().trimmed(), "\\caption{}");
+    editor.clear();
+    editor.paste(); // never over an existing file
+    QVERIFY(QFileInfo::exists(dir.filePath("images/image-2.png")));
 }
 
 void Tests::pasteIsOneUndoStep()
@@ -3460,7 +3773,7 @@ void Tests::beamerEnvironmentCompletion()
     QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
     QVERIFY(completer->popup()->isVisible());
     emit completer->activated(QString("itemize<%1>").arg(QChar(0x2022)));
-    QCOMPARE(editor.toPlainText(), QString("\\documentclass{beamer}\n\\begin{itemize}<>\n    \n\\end{itemize}"));
+    QCOMPARE(editor.toPlainText(), QString("\\documentclass{beamer}\n\\begin{itemize}<>\n    \\item \n\\end{itemize}"));
 }
 
 void Tests::enterAutoIndentCapAndFoldedHeader()

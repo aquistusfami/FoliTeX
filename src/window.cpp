@@ -586,6 +586,20 @@ static QString askText(QWidget *parent, const QString &title, const QString &lab
     return dialog.exec() == QDialog::Accepted ? dialog.textValue() : QString();
 }
 
+static QString askEnvironment(QWidget *parent, const QString &title, const QString &current, const QString &action)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setLabelText("Environment:");
+    dialog.setComboBoxItems(Editor::environmentNames());
+    dialog.setComboBoxEditable(true);
+    dialog.setTextValue(current);
+    dialog.setOkButtonText(action);
+    static const QRegularExpression name(R"(^[A-Za-z@][A-Za-z0-9@:_-]*\*?$)");
+    const QString text = dialog.exec() == QDialog::Accepted ? dialog.textValue().trimmed() : QString();
+    return name.match(text).hasMatch() ? text : QString();
+}
+
 static bool confirm(QWidget *parent, const QString &title, const QString &text, const QString &action)
 {
     QMessageBox box(QMessageBox::Question, title, text, QMessageBox::Cancel, parent);
@@ -639,6 +653,14 @@ Window::Window() : m_runner(this)
         addAction(action);
         return action;
     };
+    // Keys that only the text answers to; elsewhere, as in the agent's terminal, they keep their own meaning.
+    auto addTyping = [this, &add](const QString &title, const QKeySequence &keys, auto handler)
+    {
+        auto *action = add(title, keys, handler);
+        action->setShortcutContext(Qt::WidgetShortcut);
+        m_editorActions << action;
+    };
+    auto typing = [this](auto method) { return [this, method] { if (auto *editor = currentEditor()) (editor->*method)(); }; };
     auto focusedEditor = [this]() -> Editor *
     {
         auto *editor = currentEditor();
@@ -777,7 +799,7 @@ Window::Window() : m_runner(this)
     {
         if (currentEditor()) searchProject(currentEditor()->labelAtCursor(), true);
     });
-    m_renameLabel = add("Rename label…", QKeySequence("F2"), [this]
+    addTyping("Rename label…", QKeySequence("F2"), [this]
     {
         if (!currentEditor()) return;
         const QString key = currentEditor()->labelAtCursor();
@@ -792,10 +814,14 @@ Window::Window() : m_runner(this)
             m_results->setHeaderLabels({searchHint, ""});
         }
     });
-    m_renameLabel->setShortcutContext(Qt::WidgetShortcut);
     menu->addSeparator();
     add("Toggle comment", QKeySequence("Ctrl+/"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->toggleComment(); });
     auto *editMenu = menu;
+    menu = editMenu->addMenu("Lines");
+    addTyping("Move up", QKeySequence("Alt+Up"), [this] { if (auto *editor = currentEditor()) editor->moveLines(-1); });
+    addTyping("Move down", QKeySequence("Alt+Down"), [this] { if (auto *editor = currentEditor()) editor->moveLines(1); });
+    addTyping("Duplicate", QKeySequence("Ctrl+D"), typing(&Editor::duplicateLines));
+    addTyping("Delete", QKeySequence("Ctrl+Shift+K"), typing(&Editor::deleteLines));
     menu = editMenu->addMenu("Folding");
     add("Fold", QKeySequence("Ctrl+Shift+["), [this] { if (auto *editor = currentEditor()) editor->foldAtCursor(); });
     add("Unfold", QKeySequence("Ctrl+Shift+]"), [this]
@@ -811,15 +837,42 @@ Window::Window() : m_runner(this)
     menu->addSeparator();
     add("Check spelling…", QKeySequence("F9"), [this] { checkSpelling(); });
     add("Word count", QKeySequence(), [this] { countWords(); });
-    add("Review agent changes…", QKeySequence("Ctrl+Alt+D"), [this] { showHistory(true); });
     menu = menuBar->addMenu("&Insert");
     add("Cite from Zotero…", QKeySequence("Ctrl+Alt+C"), [this] { citeZotero(); });
     add("Item", QKeySequence("Ctrl+Shift+I"), insert("\\item "));
-    add("Environment…", QKeySequence("Ctrl+E"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->insertEnvironment(); });
+    add("Environment…", QKeySequence("Ctrl+E"), [this, focusedEditor]
+    {
+        auto *editor = focusedEditor();
+        if (!editor) return;
+        if (!editor->textCursor().hasSelection() || editor->typst()) { editor->insertEnvironment(); return; }
+        const QString name = askEnvironment(this, "Wrap in environment", "itemize", "Wrap");
+        if (!name.isEmpty()) editor->wrapInEnvironment(name);
+    });
+    add("Change environment…", QKeySequence(), [this]
+    {
+        auto *editor = currentEditor();
+        if (!editor) return;
+        const QString old = editor->environmentName();
+        if (old.isEmpty()) { m_status->setText("Place the cursor inside an environment"); return; }
+        const QString name = askEnvironment(this, "Change environment", old, "Change");
+        if (!name.isEmpty() && name != old) editor->renameEnvironment(name);
+    });
     add("Close environment", QKeySequence("Alt+Return"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->closeEnvironment(); });
     add("New line \\\\", QKeySequence("Ctrl+Return"), insert("\\\\\n"));
     menu->addSeparator();
     auto *insertMenu = menu;
+    addTyping("Paste as LaTeX", QKeySequence("Ctrl+Shift+V"), [this]
+    {
+        auto *editor = currentEditor();
+        if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text())) m_status->setText("Copy text or spreadsheet cells first");
+    });
+    add("Figure", QKeySequence(), insert("\\begin{figure}[ht]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{\u2022}\n    \\caption{\u2022}\n    \\label{fig:\u2022}\n\\end{figure}"));
+    menu = insertMenu->addMenu("Table");
+    addTyping("New table…", QKeySequence("Ctrl+T"), [this] { insertTable(); });
+    addTyping("Align columns", QKeySequence("Ctrl+Shift+J"), [this]
+    {
+        if (auto *editor = currentEditor(); editor && !editor->alignColumns()) m_status->setText("Place the cursor inside a table");
+    });
     menu = insertMenu->addMenu("Text style");
     add("Bold", QKeySequence("Ctrl+B"), insert("\\textbf{\u2022}"));
     add("Italic", QKeySequence("Ctrl+I"), insert("\\textit{\u2022}"));
@@ -878,6 +931,7 @@ Window::Window() : m_runner(this)
         if (!m_problems.isEmpty()) fixWithAgent(std::max(m_problemIndex, 0));
     });
     add("Ask agent about selection…", QKeySequence("Ctrl+L"), [this] { askAboutSelection(); });
+    add("Review agent changes…", QKeySequence("Ctrl+Alt+D"), [this] { showHistory(true); });
     menu->addSeparator();
     m_buildOnSaveAction = add("Build on save", QKeySequence(), [] {});
     m_buildOnSaveAction->setCheckable(true);
@@ -2550,7 +2604,12 @@ void Window::syncOutline()
 Editor *Window::newDocument(const QString &text)
 {
     auto *editor = new Editor;
-    editor->addAction(m_renameLabel);
+    editor->addActions(m_editorActions);
+    connect(editor, &Editor::notice, m_status, &QLabel::setText);
+    connect(editor, &Editor::openRequested, this, [this](const QString &path)
+    {
+        if (path.endsWith(".pdf", Qt::CaseInsensitive)) openPdf(path); else openSource(path);
+    });
     editor->setPlainText(text);
     editor->document()->setModified(false);
     int index = m_tabs->addTab(editor, "Untitled");
@@ -2724,6 +2783,38 @@ Editor *Window::newFromTemplate(const QString &text)
     editor->insertTemplate(text); // the first placeholder is selected, Tab goes to the next
     editor->setFocus();
     return editor;
+}
+
+void Window::insertTable()
+{
+    auto *editor = currentEditor();
+    if (!editor || editor->typst()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle("New table");
+    auto *form = new QFormLayout(&dialog);
+    form->setContentsMargins(20, 20, 20, 16);
+    form->setVerticalSpacing(10);
+    form->setHorizontalSpacing(16);
+    const auto number = [form](const QString &label, int value)
+    {
+        auto *box = new QSpinBox;
+        box->setRange(1, 50);
+        box->setValue(value);
+        form->addRow(label, box);
+        return box;
+    };
+    auto *columns = number("Columns", 3);
+    auto *rows = number("Rows below the header", 3);
+    auto *caption = new QCheckBox("Caption and label");
+    caption->setChecked(true);
+    form->addRow("", caption);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText("Insert");
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    columns->selectAll();
+    if (dialog.exec() == QDialog::Accepted) editor->insertTable(rows->value() + 1, columns->value(), caption->isChecked());
 }
 
 void Window::showSettings()

@@ -31,6 +31,15 @@
 - Fix a blank PDF and a busy processor core when a page was almost exactly as high as the view.
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
 - Fix one undo after pasting whole lines also taking back the edit before it, with word wrap on.
+- Typing aids for LaTeX: closing halves for `$`, `\(`, `\[` and `\left(`; `\end{…}` on Enter; Tab and
+  Shift+Tab between table cells and to nest list items; Shift+Enter for the next row or item.
+- New table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
+- Paste or drop a picture to add it to the project with a figure around it.
+- Suggest file names in `\includegraphics`, `\input` and `\addbibresource`. Suggestions come from the
+  current project only, and no longer appear on Shift or the arrow keys or swallow Enter.
+- Wrap the selection in an environment, change an environment's name at both ends, and move,
+  duplicate or delete whole lines.
+- **Go to definition** also finds commands, theorem environments and included files.
 
 ## 0.10.1 — 2026-12-25
 
