@@ -46,8 +46,8 @@ and `zotero.cpp` hold further `Window` methods.
   neither the text nor the undo history. A line is folded when the block after it is
   hidden; `foldEnd()` finds the range (matching `\end`, or the next heading of the same
   level). The gutter only runs a cheap per-line test (`looksFoldable`).
-- Theme: colours are written for the dark theme; `themeColor()` / `themed()` map them to
-  light ones when `setLightTheme(true)` was called at start-up.
+- Theme: a colour in the code is a key for a role; `themeColor()` / `themed()` look up its dark
+  or light value in `inkColors()`, light when `setLightTheme(true)` was called at start-up.
 - Inverse search (`Editor::goToWord`): SyncTeX puts every word of a beamer frame on
   `\end{frame}`, so the PDF view sends the clicked word with its neighbours and the
   editor finds it inside the enclosing frame.
@@ -91,8 +91,10 @@ and `zotero.cpp` hold further `Window` methods.
   lines are not folded). Errors carry `file:line:`; warnings are assigned to the project file
   the log has open, tracked through its `(` / `)` file markers. Editors keep problem lines as
   `QTextCursor`s, so squiggles follow edits.
-- The side bar (Files, Outline), activity bar, menus and the PDF toolbar are plain
-  widgets; colours and metrics come from the application style sheet in `main.cpp`.
+- The side bar (Files, Outline), the header and footer of the editor column and the PDF bar are
+  plain widgets; colours and metrics come from the application style sheet in `main.cpp`.
+  Icons are Framework7 SVGs in `src/icons`, coloured and drawn by `iconPixmap()`; the menus are
+  built once and shared by the ⋯ button and the optional menu row.
 - `AgentPanel` (`src/agent.*`, the Agent tab of the bottom panel) finds known agent CLIs on
   `PATH` (plus `~/.local/bin` and similar, which a desktop launcher may lack) and runs the
   chosen one in the workspace, or the root file's folder. With `qtermwidget6` found at

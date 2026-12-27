@@ -70,6 +70,8 @@ AgentPanel::AgentPanel(std::function<QString()> directory, QWidget *parent)
     m_layout->setSpacing(6);
     auto *row = new QHBoxLayout;
     m_agents = new QComboBox;
+    m_agents->setAccessibleName("Agent");
+    m_agents->setToolTip("Coding agent");
     m_start = new QPushButton("Start");
     auto *external = new QPushButton("Open in terminal");
     external->setToolTip("Run the agent in your own terminal emulator ($TERMINAL)");
@@ -106,8 +108,9 @@ void AgentPanel::refresh()
     m_agents->setEnabled(any && !m_terminal);
     for (auto *button : findChildren<QPushButton *>()) button->setEnabled(any);
     if (m_terminal) return;
+    m_hint->setToolTip(any ? QDir::toNativeSeparators(m_directory()) : QString());
     m_hint->setText(any ? QString("Runs the agent in %1. Files it edits reload here; Ctrl+Z undoes a reload.%2")
-                              .arg(QDir::toNativeSeparators(m_directory()),
+                              .arg(QDir(m_directory()).dirName(),
                                    embedded() ? "" : "\nThis build has no embedded terminal. Start opens your terminal.")
                         : "No coding agent found. Install Claude Code (claude), Codex (codex), Gemini CLI (gemini), Antigravity (agy) or OpenCode (opencode) and sign in once in a terminal.");
 }
@@ -191,8 +194,8 @@ void AgentPanel::start(const QString &prompt)
     terminal->setArgs(command(prompt));
     terminal->setWorkingDirectory(m_directory());
     terminal->setEnvironment({"TERM=xterm-256color", "COLORTERM=truecolor"});
-    terminal->setColorScheme(lightTheme() ? "BlackOnWhite" : ":/folitex-dark.colorscheme"); // dark: DarkPastels on the panel colour
-    terminal->setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    terminal->setColorScheme(lightTheme() ? ":/folitex-light.colorscheme" : ":/folitex-dark.colorscheme");
+    terminal->setTerminalFont(monoFont());
     terminal->setScrollBarPosition(QTermWidget::ScrollBarRight);
     connect(terminal, &QTermWidget::finished, this, [this]
     {

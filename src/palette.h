@@ -1,4 +1,5 @@
 #pragma once
+#include <QPointer>
 #include <QFrame>
 #include <functional>
 
@@ -25,6 +26,7 @@ public:
     static int score(const QString &text, const QString &query);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
 private:
@@ -35,6 +37,7 @@ private:
     QLineEdit *m_input;
     QListWidget *m_list;
     QList<PaletteItem> m_items;
+    QPointer<QWidget> m_previous;
     QString m_query;
     QList<int> m_shown; // indexes into m_items, best first
 };

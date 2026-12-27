@@ -134,7 +134,6 @@ private:
     void findInEditor(bool backwards);
     void findInPdf(bool backwards);
     void updateFindCount();
-    void placeFind();
     void updateTabButtons();
     void updateTabHints();
     void setProblems(const QList<Problem> &problems, const QString &directory, bool success = true);
@@ -176,7 +175,7 @@ private:
     void entryRenamed(const QString &from, const QString &to);
     void explorerMenu(const QPoint &position);
     QString m_newFile; // created from the explorer, opened once its name is confirmed
-    QToolButton *m_collapseButton;
+    QAction *m_collapseFolders;
     QSet<QString> m_expandedFolders; // Collapse Folders is enabled only while one is open
     QString m_pendingRename; // created on disk, renamed inline once the model lists it
     void startRename(const QString &path);
@@ -212,13 +211,21 @@ private:
     QLabel *m_typstLabel;
     QPushButton *m_build;
     QToolButton *m_darkButton;
+    QToolButton *m_fitButton;
+    QWidget *m_zoomPill;
+    QWidget *m_viewPill;
+    QLabel *m_pdfName;
+    QToolButton *m_tabList;
     QIcon m_runIcon;
     QAction *m_wrapAction;
     bool m_wordWrap = false;
-    QWidget *m_topBar;
+    QWidget *m_topBar; // the optional menu row
+    QWidget *m_header; // above the editor: title, engine, Build, menu
+    QWidget *m_footer; // below it: build status, problem counts, cursor position
+    QLabel *m_title;
     QMenuBar *m_menuBar;
     QAction *m_menuBarAction;
-    bool m_menuBarShown = true;
+    bool m_menuBarShown = false;
     bool m_altAlone = false;
     bool m_viaShortcut = false; // an action is being triggered by its key, not from the menu
     QIcon m_stopIcon;
@@ -234,13 +241,13 @@ private:
     QList<QPointer<QWidget>> m_zenHidden; // what distraction-free mode hid, shown again by the next toggle
     void toggleZen();
     void placeZen();
-    bool m_panelCollapsed = false;
     bool m_panelMaximized = false;
     QList<int> m_verticalPreMaximizedSizes;
     QToolButton *m_panelMaximize = nullptr;
     QLineEdit *m_problemFilter = nullptr;
     QToolButton *m_collapseProblems = nullptr;
-    void setPanelCollapsed(bool on); // only the Problems | Output strip while there is nothing to report
+    void showPanel(bool on = true);
+    void updateTabList();
     QWidget *m_pdfBar;
     void setPdfLoaded(bool loaded);
     void updatePageCountLabel();
@@ -255,13 +262,13 @@ private:
     void updateWelcome();
     void placeWelcome();
     void openRecent(const QString &path);
-    QLabel *m_zenHint = nullptr;
+    QPushButton *m_zenHint = nullptr;
     class QHBoxLayout *m_row; // holds the splitter; centres it in focus mode
     QWidget *m_problemsEmpty;
     void noteLocation();
     void navigate(bool forward);
     void showPalette(bool files);
-    QLabel *m_position; // right of the status bar: cursor and line ending of the current tab
+    QLabel *m_position; // right of the footer: cursor and line ending of the current tab
     void updatePosition();
     QLabel *m_pageCount;
     QSpinBox *m_page;
@@ -278,8 +285,8 @@ private:
     QWidget *m_pdfFindBar;
     QLineEdit *m_pdfFind;
     QLabel *m_pdfMatches;
-    QCheckBox *m_pdfCase;
-    QCheckBox *m_pdfWord;
+    QToolButton *m_pdfCase;
+    QToolButton *m_pdfWord;
     BuildRunner m_runner;
     QPointer<QProcess> m_syncProcess;
     QFileSystemWatcher m_watcher;
