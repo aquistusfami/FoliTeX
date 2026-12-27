@@ -30,6 +30,7 @@
 - Fix a new file getting its extension twice when you type it with the name.
 - Fix a blank PDF and a busy processor core when a page was almost exactly as high as the view.
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
+- Fix one undo after pasting whole lines also taking back the edit before it, with word wrap on.
 
 ## 0.10.1 — 2026-12-25
 

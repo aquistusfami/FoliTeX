@@ -77,6 +77,7 @@ private slots:
     void editorCommentUndo();
     void completionAndSnippets();
     void editorAidsAndOutline();
+    void pasteIsOneUndoStep();
     void escapedBrackets();
     void completionIgnoresComments();
     void bibliographyRefresh();
@@ -879,6 +880,46 @@ void Tests::bibliographyRefresh()
     QVERIFY(keys.contains("newKey") && !keys.contains("oldKey"));
     QVERIFY(QFile::remove(path));
     QVERIFY(offered().isEmpty());
+}
+
+void Tests::pasteIsOneUndoStep()
+{
+    Editor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    // Each paste is a step of its own, also after an edit elsewhere and with wrapped, indented lines.
+    for (const QString &pasted : {"word", "\\section{Costs}\n", "one\ntwo", "  one\n  two\n"})
+        for (bool wrap : {true, false})
+            for (bool settle : {true, false})
+            {
+                editor.setWordWrap(wrap);
+                editor.setPlainText("  \\section{Costs}\n  body\n  end");
+                const auto place = [&](int line, int column)
+                {
+                    auto cursor = editor.textCursor();
+                    cursor.setPosition(editor.document()->findBlockByNumber(line).position() + column);
+                    editor.setTextCursor(cursor);
+                    if (settle) QCoreApplication::processEvents();
+                };
+                if (settle) QCoreApplication::processEvents();
+                place(0, 16);
+                QTest::keyClicks(&editor, " and food");
+                if (settle) QCoreApplication::processEvents();
+                const QString edited = editor.toPlainText();
+                place(2, 5);
+                QApplication::clipboard()->setText(pasted);
+                editor.paste();
+                if (settle) QCoreApplication::processEvents();
+                const QString full = editor.toPlainText();
+                QVERIFY(full != edited);
+                editor.undoText();
+                QVERIFY2(editor.toPlainText() == edited, qPrintable(QString("wrap %1 settle %2 %3\n%4").arg(wrap).arg(settle).arg(pasted, editor.toPlainText())));
+                editor.redoText();
+                QCOMPARE(editor.toPlainText(), full);
+                editor.undoText();
+                editor.undoText();
+                QCOMPARE(editor.toPlainText(), "  \\section{Costs}\n  body\n  end");
+            }
 }
 
 void Tests::escapedBrackets()
