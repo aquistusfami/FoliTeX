@@ -9,11 +9,17 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QTimer>
+#include <QWheelEvent>
+#include <algorithm>
 #include <array>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <qt_windows.h>
@@ -60,6 +66,7 @@ QString cellText(const VTermScreenCell &cell)
 }
 
 constexpr qsizetype bufferLimit = 256 * 1024;
+constexpr size_t historyLimit = 2000; // lines; about 8 MB at 100 columns
 }
 
 struct WindowsTerminal::Session
@@ -251,8 +258,62 @@ struct WindowsTerminal::Screen
     VTermState *state = vterm_obtain_state(term);
     int columns = 80, rows = 24;
     int width = 8, height = 16;
-    bool cursorVisible = true;
+    bool cursorVisible = true, alternate = false;
+    Session *session = nullptr;
+    qint64 sent = 0; // bytes libvterm produced for the agent
+
+    // Lines are numbered from the start of the session, so a selection keeps its text while output scrolls.
+    std::deque<std::vector<VTermScreenCell>> history;
+    qint64 dropped = 0; // history lines no longer kept
+    int scrolled = 0;   // lines the view is above the live screen
+    struct Position
+    {
+        qint64 line = 0;
+        int column = 0;
+        auto operator<=>(const Position &) const = default;
+    } anchor, head; // the selection, from the smaller up to but not including the larger
+
     ~Screen() { vterm_free(term); }
+
+    qint64 liveTop() const { return dropped + qint64(history.size()); }
+    qint64 viewTop() const { return liveTop() - scrolled; }
+
+    VTermScreenCell cell(qint64 line, int column) const
+    {
+        VTermScreenCell result{};
+        if (line >= liveTop())
+        {
+            if (vterm_screen_get_cell(screen, {int(line - liveTop()), column}, &result)) return result;
+        }
+        else if (line >= dropped)
+        {
+            const auto &cells = history[size_t(line - dropped)];
+            if (size_t(column) < cells.size()) return cells[size_t(column)];
+        }
+        result = {};
+        result.width = 1;
+        vterm_state_get_default_colors(vterm_obtain_state(term), &result.fg, &result.bg);
+        return result;
+    }
+
+    QString text(Position from, Position to) const
+    {
+        QStringList lines;
+        for (qint64 line = qMax(from.line, dropped); line <= to.line; ++line)
+        {
+            QString content;
+            const int end = line == to.line ? to.column : 512;
+            for (int column = line == from.line ? from.column : 0; column < end; ++column)
+            {
+                const auto value = cell(line, column);
+                if (value.chars[0] == UINT32_MAX) continue; // continuation of the preceding wide cell
+                content += value.chars[0] ? cellText(value) : " ";
+            }
+            while (content.endsWith(' ')) content.chop(1);
+            lines << content;
+        }
+        return lines.join('\n');
+    }
 };
 
 WindowsTerminal::WindowsTerminal(QWidget *parent)
@@ -260,6 +321,8 @@ WindowsTerminal::WindowsTerminal(QWidget *parent)
 {
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::IBeamCursor);
+    m_screen->session = m_session.get();
     setAttribute(Qt::WA_InputMethodEnabled);
     vterm_set_utf8(m_screen->term, 1);
     vterm_screen_enable_altscreen(m_screen->screen, 1);
@@ -268,8 +331,35 @@ WindowsTerminal::WindowsTerminal(QWidget *parent)
         VTermScreenCallbacks c{};
         c.settermprop = [](VTermProp prop, VTermValue *value, void *data)
         {
-            if (prop == VTERM_PROP_CURSORVISIBLE)
-                static_cast<Screen *>(data)->cursorVisible = value->boolean;
+            auto &s = *static_cast<Screen *>(data);
+            if (prop == VTERM_PROP_CURSORVISIBLE) s.cursorVisible = value->boolean;
+            if (prop == VTERM_PROP_ALTSCREEN) { s.alternate = value->boolean; s.scrolled = 0; }
+            return 1;
+        };
+        c.sb_pushline = [](int columns, const VTermScreenCell *cells, void *data)
+        {
+            auto &s = *static_cast<Screen *>(data);
+            s.history.emplace_back(cells, cells + columns);
+            if (s.scrolled) ++s.scrolled; // keep the lines being read in place
+            if (s.history.size() > historyLimit) { s.history.pop_front(); ++s.dropped; }
+            s.scrolled = qMin(s.scrolled, int(s.history.size()));
+            return 1;
+        };
+        c.sb_popline = [](int columns, VTermScreenCell *cells, void *data)
+        {
+            auto &s = *static_cast<Screen *>(data);
+            if (s.history.empty()) return 0;
+            for (int i = 0; i < columns; ++i) cells[i] = s.cell(s.liveTop() - 1, i);
+            s.history.pop_back();
+            s.scrolled = qMin(s.scrolled, int(s.history.size()));
+            return 1;
+        };
+        c.sb_clear = [](void *data)
+        {
+            auto &s = *static_cast<Screen *>(data);
+            s.dropped = s.liveTop();
+            s.history.clear();
+            s.scrolled = 0;
             return 1;
         };
         return c;
@@ -284,8 +374,10 @@ WindowsTerminal::WindowsTerminal(QWidget *parent)
     vterm_screen_reset(m_screen->screen, 1);
     vterm_output_set_callback(m_screen->term, [](const char *bytes, size_t count, void *data)
     {
-        static_cast<Session *>(data)->queue(bytes, count);
-    }, m_session.get());
+        auto &s = *static_cast<Screen *>(data);
+        s.sent += qint64(count);
+        s.session->queue(bytes, count);
+    }, m_screen.get());
     auto *poll = new QTimer(this);
     connect(poll, &QTimer::timeout, this, &WindowsTerminal::readOutput);
     connect(this, &WindowsTerminal::finished, poll, &QTimer::stop);
@@ -349,16 +441,18 @@ void WindowsTerminal::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.fillRect(rect(), lightTheme() ? Qt::white : QColor(26, 26, 26));
     const auto &s = *m_screen;
+    const auto [from, to] = std::minmax(s.anchor, s.head);
     for (int row = 0; row < s.rows; ++row)
         for (int column = 0; column < s.columns; ++column)
         {
-            VTermScreenCell cell{};
-            if (!vterm_screen_get_cell(s.screen, {row, column}, &cell)) continue;
+            const Screen::Position position{s.viewTop() + row, column};
+            const auto cell = s.cell(position.line, column);
             if (cell.chars[0] == UINT32_MAX) continue; // continuation of the preceding wide cell
             const QRect bounds(column * s.width, row * s.height, s.width * qMax(1, int(cell.width)), s.height);
             const bool inverse = cell.attrs.reverse;
-            painter.fillRect(bounds, color(s.screen, inverse ? cell.fg : cell.bg));
-            painter.setPen(color(s.screen, inverse ? cell.bg : cell.fg));
+            const bool selected = position >= from && position < to;
+            painter.fillRect(bounds, selected ? palette().color(QPalette::Highlight) : color(s.screen, inverse ? cell.fg : cell.bg));
+            painter.setPen(selected ? palette().color(QPalette::HighlightedText) : color(s.screen, inverse ? cell.bg : cell.fg));
             QFont face = font();
             face.setBold(cell.attrs.bold);
             face.setItalic(cell.attrs.italic);
@@ -371,37 +465,97 @@ void WindowsTerminal::paintEvent(QPaintEvent *)
     if (hasFocus() && s.cursorVisible)
     {
         painter.setPen(lightTheme() ? Qt::black : Qt::white);
-        painter.drawRect(QRect(cursor.col * s.width, cursor.row * s.height, s.width - 1, s.height - 1));
+        painter.drawRect(QRect(cursor.col * s.width, (cursor.row + s.scrolled) * s.height, s.width - 1, s.height - 1));
     }
 }
 
 QString WindowsTerminal::screenText() const
 {
-    QString text;
     const auto &s = *m_screen;
-    for (int row = 0; row < s.rows; ++row)
-    {
-        for (int column = 0; column < s.columns; ++column)
-        {
-            VTermScreenCell cell{};
-            if (vterm_screen_get_cell(s.screen, {row, column}, &cell)) text += cellText(cell);
-        }
-        text += '\n';
-    }
-    return text;
+    return s.text({s.viewTop(), 0}, {s.viewTop() + s.rows - 1, s.columns});
 }
 
-void WindowsTerminal::paste(const QString &text)
+QString WindowsTerminal::selectedText() const
+{
+    const auto [from, to] = std::minmax(m_screen->anchor, m_screen->head);
+    return from == to ? QString() : m_screen->text(from, to);
+}
+
+void WindowsTerminal::scrollBy(int lines)
+{
+    auto &s = *m_screen;
+    s.scrolled = qBound(0, s.scrolled + lines, s.alternate ? 0 : int(s.history.size()));
+    update();
+}
+
+void WindowsTerminal::paste(const QString &text, bool ask)
 {
     if (text.size() > bufferLimit / 4) return;
-    vterm_keyboard_start_paste(m_screen->term);
-    for (char32_t c : text.toUcs4())
-        if (c >= 32 && c != 127 && (c < 128 || c >= 160)) vterm_keyboard_unichar(m_screen->term, c, VTERM_MOD_NONE);
-    vterm_keyboard_end_paste(m_screen->term);
+    auto &s = *m_screen;
+    QString content = text;
+    content.replace("\r\n", "\n").replace('\r', '\n');
+    const qint64 before = s.sent;
+    vterm_keyboard_start_paste(s.term);
+    // libvterm marks the paste only if the agent asked for it. Otherwise each line break acts as Enter.
+    if (s.sent == before && content.contains('\n'))
+    {
+        if (!ask) content.replace('\n', ' ');
+        else
+        {
+            const QPointer<WindowsTerminal> alive = this; // the agent may exit while the question is open
+            if (QMessageBox::question(window(), "Paste several lines", "The program may run each pasted line. Paste them anyway?",
+                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes || !alive) return;
+        }
+    }
+    for (char32_t c : content.toUcs4())
+    {
+        if (c == '\n') vterm_keyboard_key(s.term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
+        else if (c == '\t') vterm_keyboard_key(s.term, VTERM_KEY_TAB, VTERM_MOD_NONE);
+        else if (c >= 32 && c != 127 && (c < 128 || c >= 160)) vterm_keyboard_unichar(s.term, c, VTERM_MOD_NONE);
+    }
+    vterm_keyboard_end_paste(s.term);
+    scrollBy(-s.scrolled);
+}
+
+void WindowsTerminal::wheelEvent(QWheelEvent *event)
+{
+    m_wheel += event->angleDelta().y();
+    const int lines = m_wheel * 3 / 120;
+    m_wheel -= lines * 120 / 3;
+    if (m_screen->alternate) // full-screen programs keep their own history
+        for (int i = 0; i < qAbs(lines); ++i)
+            vterm_keyboard_key(m_screen->term, lines > 0 ? VTERM_KEY_UP : VTERM_KEY_DOWN, VTERM_MOD_NONE);
+    else scrollBy(lines);
+    event->accept();
+}
+
+void WindowsTerminal::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton) return;
+    m_screen->anchor = {};
+    m_screen->head = {};
+    extendSelection(event->position());
+    m_screen->anchor = m_screen->head;
+}
+
+void WindowsTerminal::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!(event->buttons() & Qt::LeftButton)) return;
+    if (event->position().y() < 0) scrollBy(1);
+    else if (event->position().y() >= height()) scrollBy(-1);
+    extendSelection(event->position());
+}
+
+void WindowsTerminal::extendSelection(const QPointF &point)
+{
+    auto &s = *m_screen;
+    s.head = {s.viewTop() + qBound(0, int(point.y()) / s.height, s.rows - 1), qBound(0, qRound(point.x() / s.width), s.columns)};
+    update();
 }
 
 void WindowsTerminal::inputMethodEvent(QInputMethodEvent *event)
 {
+    scrollBy(-m_screen->scrolled);
     for (char32_t c : event->commitString().toUcs4()) vterm_keyboard_unichar(m_screen->term, c, VTERM_MOD_NONE);
 }
 
@@ -425,14 +579,25 @@ void WindowsTerminal::keyPressEvent(QKeyEvent *event)
 {
     if (event->matches(QKeySequence::Paste))
     {
-        paste(QGuiApplication::clipboard()->text());
+        paste(QGuiApplication::clipboard()->text(), true);
         return;
     }
-    if (event->key() == Qt::Key_C && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))
+    const QString selection = selectedText();
+    const bool copyKey = event->key() == Qt::Key_C;
+    if ((copyKey && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))
+        || (copyKey && event->modifiers() == Qt::ControlModifier && !selection.isEmpty()))
     {
-        QGuiApplication::clipboard()->setText(screenText());
+        QGuiApplication::clipboard()->setText(selection.isEmpty() ? screenText() : selection);
+        m_screen->anchor = m_screen->head; // the next Ctrl+C interrupts the agent
+        update();
         return;
     }
+    if (event->modifiers() == Qt::ShiftModifier && (event->key() == Qt::Key_PageUp || event->key() == Qt::Key_PageDown))
+    {
+        scrollBy(event->key() == Qt::Key_PageUp ? m_screen->rows - 1 : 1 - m_screen->rows);
+        return;
+    }
+    if (!event->text().isEmpty()) scrollBy(-m_screen->scrolled);
     const auto qt = event->modifiers();
     auto mods = VTermModifier((qt.testFlag(Qt::ControlModifier) ? VTERM_MOD_CTRL : 0)
                                | (qt.testFlag(Qt::AltModifier) ? VTERM_MOD_ALT : 0)

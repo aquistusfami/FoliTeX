@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Embed the Agent terminal in supported Windows builds using ConPTY and libvterm.
+- Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
+  button. The agent no longer needs a separate window.
 
 ## 0.10.1 — 2026-12-25
 

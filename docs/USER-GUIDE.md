@@ -131,7 +131,9 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Open files are saved before a prompt is sent, so the agent reads what you see.
 - On Windows, **Start** opens the embedded Agent terminal in builds with libvterm.
   **Stop** closes the session and its child processes. **Open in terminal** opens
-  a separate window. An agent installed as a `.cmd` file (npm does this) starts
+  a separate window. Scroll with the mouse wheel or Shift+PgUp/PgDn; drag to select, then
+  copy with Ctrl+C (Ctrl+Shift+C copies the visible screen when nothing is selected).
+  An agent installed as a `.cmd` file (npm does this) starts
   without the prompt; FoliTeX puts it on the clipboard for you to paste.
 
 ### Workspace and interface
