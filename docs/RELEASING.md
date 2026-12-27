@@ -65,13 +65,14 @@ The workflow does not upload files.
 ## The update key
 
 The Windows app installs an update only if it is signed with this key, so whoever takes over the
-GitHub account still cannot send code to users. Create it once, with a passphrase:
+GitHub account still cannot send code to users. The maintainer holds the private key; the public key
+is `FOLITEX_UPDATE_KEY` in `CMakeLists.txt`. The key was made with:
 
 ```bash
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes-256-cbc -out folitex-update.pem
 packaging/windows/sign-update.sh folitex-update.pem   # prints the public key
 ```
 
-Put the public key in `FOLITEX_UPDATE_KEY` in `CMakeLists.txt`. While it is empty, the app has no
-updater. Keep the private key and a backup outside the repository and GitHub. If it is lost,
-installed copies can no longer update themselves, and users must download the next version by hand.
+A build with an empty `FOLITEX_UPDATE_KEY` has no updater. Keep the private key and a backup
+outside the repository and GitHub. If it is lost, installed copies can no longer update
+themselves, and users must download the next version by hand.

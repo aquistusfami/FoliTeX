@@ -42,7 +42,7 @@ if(WIN32)
     target_sources(folitex_lib PRIVATE src/windowsupdate.cpp src/windowsupdate.h)
     target_link_libraries(folitex_lib PRIVATE advapi32 bcrypt)
     # Public half of the key that signs updates (docs/RELEASING.md). Empty builds have no updater.
-    set(FOLITEX_UPDATE_KEY "" CACHE STRING "P-256 public key for updates: X and Y, 128 hexadecimal digits")
+    set(FOLITEX_UPDATE_KEY "c8f6507351ecc4bfe597f8411327a223a37e9f8745e6472545a8d105f90f51ca120172e3db2a4174ac25f01bb06870d291ccb7fd207ee3e602f2cbf5b4134167" CACHE STRING "P-256 public key for updates: X and Y, 128 hexadecimal digits")
     set_source_files_properties(src/windowsupdate.cpp PROPERTIES COMPILE_DEFINITIONS "FOLITEX_UPDATE_KEY=\"${FOLITEX_UPDATE_KEY}\"")
     add_executable(folitex-updater WIN32 src/windowsupdateapply.cpp)
     target_link_options(folitex-updater PRIVATE -static -municode)
