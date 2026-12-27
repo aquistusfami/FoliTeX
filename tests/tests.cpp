@@ -707,6 +707,22 @@ void Tests::completionAndSnippets()
     QCOMPARE(Editor::closingFor("\\begin{itemize}\n\\item a % {"), "\\end{itemize}");
     QCOMPARE(Editor::closingFor("\\begin{a}\\begin{b}\\end{b} \\{"), "\\end{a}");
     QVERIFY(Editor::closingFor("\\begin{a}x\\end{a}").isEmpty());
+    {
+        // An environment closed further on is stepped past; an open one is closed.
+        Editor closing;
+        closing.setPlainText("\\begin{a}\n\\begin{a}x\\end{a} % \\end{a}\n\n\\end{a}\n\\begin{b}");
+        auto at = closing.textCursor();
+        at.setPosition(10);
+        closing.setTextCursor(at);
+        const QString before = closing.toPlainText();
+        closing.closeEnvironment();
+        QCOMPARE(closing.toPlainText(), before);
+        QCOMPARE(closing.textCursor().position(), int(before.indexOf("\n\\begin{b}")));
+        at.movePosition(QTextCursor::End);
+        closing.setTextCursor(at);
+        closing.closeEnvironment();
+        QCOMPARE(closing.toPlainText(), before + "\\end{b}");
+    }
 
     Editor editor;
     editor.show();

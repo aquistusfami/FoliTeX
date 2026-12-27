@@ -8,6 +8,7 @@
   which you can turn off in the Help menu, and installs only updates signed by the maintainer.
 - Fix a blank PDF and a busy processor core when a page was almost exactly as high as the view.
 - Fix the PDF losing its place, and showing a wrong page number, when its pane changed width.
+- Fix **Close environment** adding a second `\end` when the environment was already closed.
 
 ## 0.10.1 — 2026-12-25
 

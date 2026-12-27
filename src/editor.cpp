@@ -1114,8 +1114,27 @@ QString Editor::closingFor(const QString &textBefore)
 
 void Editor::closeEnvironment()
 {
-    QString closing = closingFor(toPlainText().left(textCursor().position()));
-    if (!closing.isEmpty()) textCursor().insertText(closing);
+    const QString text = toPlainText();
+    auto cursor = textCursor();
+    const QString closing = closingFor(text.left(cursor.position()));
+    if (closing.isEmpty()) return;
+    // Already closed further on: step past that instead of closing it twice.
+    if (closing != "}")
+    {
+        const QRegularExpression token(R"(%[^\n]*|\\(begin|end)\s*\{)" + QRegularExpression::escape(closing.mid(5, closing.size() - 6)) + "\\}");
+        int depth = 1;
+        for (auto it = token.globalMatch(text, cursor.position()); it.hasNext();)
+        {
+            const auto match = it.next();
+            if (!match.hasCaptured(1)) continue; // a comment
+            depth += match.captured(1) == "begin" ? 1 : -1;
+            if (depth) continue;
+            cursor.setPosition(match.capturedEnd());
+            setTextCursor(cursor);
+            return;
+        }
+    }
+    cursor.insertText(closing);
 }
 
 // shortcut: rescans the whole document after each edit when completion needs it, upgrade to incremental scanning for huge files.
