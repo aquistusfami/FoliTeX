@@ -18,7 +18,7 @@ public:
     struct Agent { QString name, program, promptFlag; }; // promptFlag: how the CLI takes a first prompt (empty = positional)
     explicit AgentPanel(std::function<QString()> directory, QWidget *parent = nullptr);
     static QList<Agent> installedAgents(); // known CLIs found on PATH
-    static bool embedded(); // built with qtermwidget
+    static bool embedded();
     void start(const QString &prompt = {});
     void openExternal(const QString &prompt = {});
     void send(const QString &prompt); // submits it to the running agent, or starts one with it
@@ -31,6 +31,9 @@ private:
     std::function<QString()> m_directory;
     QComboBox *m_agents;
     QPushButton *m_start;
+#ifdef FOLITEX_WINDOWS_TERMINAL
+    QPushButton *m_stop;
+#endif
     QLabel *m_hint;
     QVBoxLayout *m_layout;
     QPointer<QWidget> m_terminal;

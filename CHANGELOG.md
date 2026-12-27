@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
+  button. The agent no longer needs a separate window.
+
 ## 0.10.1 — 2026-12-25
 
 Security fixes for opening projects from other people. Everyone should update, above all on Windows.

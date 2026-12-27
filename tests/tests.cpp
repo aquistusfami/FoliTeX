@@ -5,6 +5,9 @@
 #include <QTcpSocket>
 #include "palette.h"
 #include "agent.h"
+#ifdef FOLITEX_WINDOWS_TERMINAL
+#include "winterminal.h"
+#endif
 #ifdef FOLITEX_TERMINAL
 #include <qtermwidget.h>
 #endif
@@ -119,6 +122,7 @@ private slots:
     void panelMaximizeAndRestore();
     void agentPanel();
     void agentTerminal();
+    void windowsAgentTerminal();
     void darkPdfPages();
     void compilation();
     void buildBoundaryCases_data();
@@ -3400,6 +3404,95 @@ void Tests::agentPanel()
     QVERIFY(tinted());
     QTest::keyClick(editor, Qt::Key_Right);
     QVERIFY(!tinted());
+}
+
+void Tests::windowsAgentTerminal()
+{
+#ifndef FOLITEX_WINDOWS_TERMINAL
+    QSKIP("Windows embedded terminal is unavailable");
+#else
+    QTemporaryDir bin, project;
+    QVERIFY(bin.isValid());
+    QVERIFY(project.isValid());
+    write(bin.filePath("claude.cmd"), "@echo off\r\necho Terminal fixture ready\r\nset /p LINE=\r\n"
+        "if \"%LINE%\"==\"fixture input\" echo ok>terminal-result.txt\r\n");
+    const auto path = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+    qputenv("PATH", bin.path().toUtf8() + ';' + path);
+    AgentPanel panel([&] { return project.path(); });
+    panel.resize(800, 300);
+    panel.show();
+    const int index = panel.m_agents->findText("Claude Code");
+    QVERIFY(index >= 0);
+    panel.m_agents->setCurrentIndex(index);
+    panel.start();
+    QVERIFY(panel.running());
+    QPointer<WindowsTerminal> terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QVERIFY(terminal);
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    panel.send("fixture input");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(project.filePath("terminal-result.txt")), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!panel.running(), 5000);
+    panel.start();
+    terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    // Pasted line breaks reach the program as Enter once confirmed, and do nothing when declined.
+    auto pasteLines = [&](QMessageBox::StandardButton answer)
+    {
+        bool asked = false;
+        QTimer::singleShot(200, this, [&]
+        {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            asked = box;
+            if (box) box->button(answer)->click();
+        });
+        terminal->paste("first\r\nsecond part\n", true);
+        return asked;
+    };
+    QFile::remove(project.filePath("terminal-result.txt"));
+    write(bin.filePath("claude.cmd"), "@echo off\r\nfor /l %%i in (1,1,300) do echo row-%%i.\r\necho Rows done\r\n"
+        "set /p A=\r\nset /p B=\r\n>terminal-result.txt echo %A%/%B%\r\nset /p C=\r\n");
+    panel.start();
+    terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Rows done"), 10000);
+    QVERIFY(!terminal->screenText().contains("row-100."));
+    // Scroll back to lines that have left the screen, select one and copy it.
+    auto wheel = [&](int steps)
+    {
+        const QPointF at(20, 20);
+        QWheelEvent event(at, terminal->mapToGlobal(at), {}, {0, 120 * steps}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(terminal, &event);
+    };
+    for (int i = 0; i < 100 && !terminal->screenText().contains("row-100."); ++i) wheel(1);
+    const auto lines = terminal->screenText().split('\n');
+    const auto line = lines.indexOf("row-100.");
+    QVERIFY(line >= 0);
+    QCOMPARE(lines.value(line + 1), QString("row-101."));
+    const QFontMetrics metrics(terminal->font());
+    const int y = int(line) * metrics.height() + metrics.height() / 2;
+    QTest::mousePress(terminal, Qt::LeftButton, {}, {0, y});
+    QMouseEvent drag(QEvent::MouseMove, QPointF(terminal->width() - 1, y), terminal->mapToGlobal(QPointF(terminal->width() - 1, y)),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(terminal, &drag);
+    QCOMPARE(terminal->selectedText(), QString("row-100."));
+    QTest::keyClick(terminal, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(QGuiApplication::clipboard()->text(), QString("row-100."));
+    QVERIFY(terminal->selectedText().isEmpty());
+    QVERIFY(panel.running()); // Ctrl+C copied and did not interrupt
+    QVERIFY(pasteLines(QMessageBox::Cancel));
+    QTest::qWait(300);
+    QVERIFY(!QFileInfo::exists(project.filePath("terminal-result.txt")));
+    QVERIFY(pasteLines(QMessageBox::Yes));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(project.filePath("terminal-result.txt")).size() > 0, 5000);
+    QFile result(project.filePath("terminal-result.txt"));
+    QVERIFY(result.open(QIODevice::ReadOnly));
+    QCOMPARE(result.readAll().trimmed(), QByteArray("first/second part"));
+    QVERIFY(terminal->screenText().contains("Rows done")); // pasting returned to the live screen
+    const QSignalSpy stopped(terminal, &WindowsTerminal::finished);
+    terminal->stop();
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 5000);
+    QVERIFY(!panel.running());
+#endif
 }
 
 void Tests::agentTerminal()
