@@ -42,7 +42,8 @@ int main(int argc, char **argv)
         using QProxyStyle::QProxyStyle;
         int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const override
         {
-            return hint == SH_UnderlineShortcut ? 0 : QProxyStyle::styleHint(hint, option, widget, data);
+            // Combo boxes drop a list below them, which the style sheet draws like a menu.
+            return hint == SH_UnderlineShortcut || hint == SH_ComboBox_Popup ? 0 : QProxyStyle::styleHint(hint, option, widget, data);
         }
         // Push buttons take focus from Tab only, like tool buttons: a click (Build) leaves focus
         // where it was, so the focus ring below means "the keyboard is here".
@@ -51,7 +52,7 @@ int main(int argc, char **argv)
             QProxyStyle::polish(widget);
             if (qobject_cast<QPushButton *>(widget)) widget->setFocusPolicy(Qt::TabFocus);
 #ifndef Q_OS_WIN // needs a frameless, shadowless window there
-            if (qobject_cast<QMenu *>(widget)) widget->setAttribute(Qt::WA_TranslucentBackground); // nothing behind the round corners
+            if (qobject_cast<QMenu *>(widget) || widget->inherits("QComboBoxPrivateContainer")) widget->setAttribute(Qt::WA_TranslucentBackground); // nothing behind the round corners
 #endif
         }
         using QProxyStyle::polish;
@@ -100,7 +101,10 @@ int main(int argc, char **argv)
         QDialog QPushButton:default { background:#81D5CC; border-color:#81D5CC; color:#003733; }
         QDialog QPushButton:default:hover { background:#77C8C0; }
         QComboBox:focus, QSpinBox:focus, QLineEdit:focus { border-color:#81D5CC; }
-        QComboBox QAbstractItemView { background:#252B2A; border:1px solid #3F4947; selection-background-color:#324B48; selection-color:#CCE8E4; }
+        QComboBoxPrivateContainer { background:transparent; border:0; }
+        QComboBox QAbstractItemView { background:#252B2A; border:1px solid #3F4947; border-radius:8px; padding:4px; outline:0; }
+        QComboBox QAbstractItemView::item { min-height:26px; padding:0 8px; border-radius:6px; }
+        QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background:#81D5CC; color:#003733; }
         QToolButton::menu-indicator { image:none; width:0; }
         QTabWidget::pane { border:0; }
         QTabBar { background:#0E1514; }

@@ -1,5 +1,10 @@
 #pragma once
 #include "editor.h"
+#include <algorithm>
+#include <QTimer>
+#include <QSpinBox>
+#include <QMouseEvent>
+#include <QKeyEvent>
 #include <QAbstractItemView>
 #include <QCursor>
 #include <QHelpEvent>
@@ -10,6 +15,13 @@
 // A tree or list whose hovered or selected row is one rounded bar over the full width, like a native source list.
 template<class Tree> class RowTree : public Tree
 {
+    // Only the primary button opens and closes a group; the others select its row.
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) { Tree::mousePressEvent(event); return; }
+        if (const auto index = this->indexAt(event->position().toPoint()); index.isValid() && !this->selectionModel()->isSelected(index))
+            this->setCurrentIndex(index);
+    }
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         const bool selected = this->selectionModel()->isSelected(index);
@@ -47,6 +59,8 @@ private:
     void paintEvent(QPaintEvent *) override
     {
         if (width() < 40) return; // no room for more than the dots
-        QPainter(this).drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), m_mode, width()));
+        QPainter painter(this);
+        if (!text().isEmpty() && text() == property("alert").toString()) painter.setPen(themeColor("#FFB4AB")); // this text only, not the next one
+        painter.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, fontMetrics().elidedText(text(), m_mode, width()));
     }
 };

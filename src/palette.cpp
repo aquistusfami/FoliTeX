@@ -79,6 +79,7 @@ Palette::Palette(QWidget *parent)
     m_list->setUniformItemSizes(true);
     m_list->setFocusPolicy(Qt::NoFocus);
     m_input->installEventFilter(this);
+    m_input->setContextMenuPolicy(Qt::NoContextMenu); // its menu would take the focus and so close the palette
     parent->installEventFilter(this);
     connect(m_input, &QLineEdit::textChanged, this, &Palette::refresh);
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) { run(m_list->row(item)); });

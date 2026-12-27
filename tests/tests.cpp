@@ -1816,6 +1816,7 @@ void Tests::buildProblems()
     // In the window: a failed build opens Problems, F8 walks them, editors show squiggles.
     Window window;
     window.resize(1100, 700);
+    window.resize(1600, 900); // room for the filter
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     QVERIFY(window.openSource(main));
@@ -2241,11 +2242,21 @@ void Tests::explorerOperations()
     QTRY_VERIFY(QFileInfo::exists(root + "/note.tex"));
     QVERIFY(!QFileInfo::exists(root + "/note.tex.tex"));
     window.closeTab(window.m_tabs->currentIndex());
+    // Escape takes back what was just created.
+    for (bool isFolder : {false, true})
+    {
+        const QString cancelled = window.newEntry(root, isFolder);
+        QTRY_VERIFY(inlineEditor() && inlineEditor()->isVisible());
+        QVERIFY(QFileInfo::exists(cancelled));
+        QTest::keyClick(inlineEditor(), Qt::Key_Escape);
+        QTRY_VERIFY(!QFileInfo::exists(cancelled));
+        QTRY_VERIFY(!inlineEditor());
+    }
     // A new folder; renaming it moves the tabs of the files inside.
     QString folder = window.newEntry(root, true);
     QCOMPARE(folder, root + "/New Folder");
     QTRY_VERIFY(inlineEditor() && inlineEditor()->isVisible());
-    QTest::keyClick(inlineEditor(), Qt::Key_Escape);
+    QTest::keyClick(inlineEditor(), Qt::Key_Return);
     write(folder + "/part.tex", "x");
     QVERIFY(window.openSource(folder + "/part.tex"));
     QVERIFY(model->setData(model->index(folder), "parts"));
@@ -4076,8 +4087,9 @@ void Tests::agentTerminal()
                "printf '%s\\n' \"$@\" > \"$FOLITEX_FAKE_LOG.args\"\n"
                "pwd > \"$FOLITEX_FAKE_LOG.cwd\"\n"
                "echo \"$TERM\" > \"$FOLITEX_FAKE_LOG.term\"\n"
+               "echo $$ > \"$FOLITEX_FAKE_LOG.pid\"\n"
                "while IFS= read -r line; do\n"
-               "  [ \"$line\" = quit ] && exit 0\n"
+               "  [ \"$line\" = quit ] && exit 130\n"
                "  printf '%s\\n' \"$line\" >> \"$FOLITEX_FAKE_LOG.input\"\n"
                "done\n");
     fake.close();
@@ -4129,15 +4141,25 @@ void Tests::agentTerminal()
     window.askAgent("next question");
     QTRY_COMPARE_WITH_TIMEOUT(read(log + ".input"), QString("first part second part\nnext question\n"), 5000);
 
-    // When the agent exits the panel shows Start again; a new start replaces the old args.
+    // When the agent exits, even with an error, the panel shows Start again and no dialog; a new start replaces the old args.
+    bool asked = false;
+    QTimer watch;
+    connect(&watch, &QTimer::timeout, &watch, [&] { if (auto *dialog = QApplication::activeModalWidget()) { asked = true; dialog->close(); } });
+    watch.start(50);
     window.m_agent->send("quit");
     QTRY_VERIFY_WITH_TIMEOUT(!window.m_agent->running(), 5000);
+    QVERIFY(!asked);
+    const QString ended = read(log + ".pid");
     QCOMPARE(window.m_agent->m_start->text(), QString("Start"));
     window.m_agent->start();
     QTRY_VERIFY_WITH_TIMEOUT(read(log + ".args").isEmpty() || read(log + ".args") == "\n", 5000); // no prompt this time
     QVERIFY(window.m_agent->running());
+    QTRY_VERIFY_WITH_TIMEOUT(read(log + ".pid") != ended && read(log + ".pid").endsWith('\n'), 5000);
+    const QString agent = "/proc/" + read(log + ".pid").trimmed();
+    QVERIFY(QFileInfo::exists(agent));
     window.m_agent->stop();
     QVERIFY(!window.m_agent->running());
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(agent), 5000); // the agent itself, not only its shell
     qputenv("PATH", path);
     qunsetenv("FOLITEX_FAKE_LOG");
 #endif

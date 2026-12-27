@@ -189,7 +189,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+' (twice for ` ``…'' `) | `` `…' `` quotes around the selection |
 | Ctrl+Shift+M / Alt+Shift+M / Ctrl+Shift+N | Inline math `$…$` / display math `\[…\]` / `equation` |
 | Ctrl+Shift+D / Ctrl+Shift+U | Subscript `_{}` / superscript `^{}` |
-| Alt+Shift+F / Ctrl+Shift+F / Ctrl+Shift+Q | `\frac{}{}` / `\dfrac{}{}` / `\sqrt{}` |
+| Alt+Shift+F / Alt+Shift+D / Ctrl+Shift+Q | `\frac{}{}` / `\dfrac{}{}` / `\sqrt{}` |
 | Ctrl+Shift+L / Ctrl+Shift+R | `\left` / `\right` |
 | Ctrl+Shift+I / Ctrl+E | `\item` / insert an environment, or wrap the selection in one |
 | Shift+Enter | Next `\item`, or next row of a table or matrix |
@@ -207,7 +207,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+F / F3 / Shift+F3 / Ctrl+G | Find (in the PDF when it has focus) / next / previous / go to line |
 | Ctrl+Alt+G | Open or refresh Git |
 | Ctrl+Alt+C | Cite from Zotero |
-| Ctrl+Alt+F | Find in Files |
+| Ctrl+Shift+F | Find in Files (also Ctrl+Alt+F) |
 | Ctrl+Alt+S / Ctrl+Alt+H | Create checkpoint / local history |
 | Ctrl+Alt+D | Review agent changes in this tab |
 | F9 | Check spelling |

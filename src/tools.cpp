@@ -232,7 +232,9 @@ void Window::checkSpelling()
     dictionaries.removeDuplicates();
     const QString browse = "Choose another dictionary…";
     dictionaries << browse;
-    QString dic = QInputDialog::getItem(this, "Check spelling", "Hunspell dictionary:", dictionaries, 0, false);
+    bool chosen = false;
+    QString dic = QInputDialog::getItem(this, "Check spelling", "Hunspell dictionary:", dictionaries, 0, false, &chosen);
+    if (!chosen) return;
     if (dic == browse) dic = QFileDialog::getOpenFileName(this, "Choose Hunspell dictionary", {}, "Dictionaries (*.dic)");
     if (dic.isEmpty()) return;
     const QString aff = dic.chopped(4) + ".aff";

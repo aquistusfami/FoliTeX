@@ -40,6 +40,14 @@
 - Wrap the selection in an environment, change an environment's name at both ends, and move,
   duplicate or delete whole lines.
 - **Go to definition** also finds commands, theorem environments and included files.
+- **Find in files** is Ctrl+Shift+F, as in other editors; Ctrl+Alt+F still works. `\dfrac` moved to
+  Alt+Shift+D.
+- Escape while naming a new file or folder takes it back.
+- Cancel in the spelling dictionary dialog no longer starts the check.
+- An agent that ends with an error, or on Ctrl+C, no longer asks to save a scrollback buffer.
+- Opening the find row or the bottom panel in a small window no longer moves the PDF.
+- The filter in Problems stays on after a rebuild, and is off while the panel is too narrow to show it.
+- A click on the **⋯** of a folded line unfolds it. A right-click beside the text no longer folds.
 
 ## 0.10.1 — 2026-12-25
 

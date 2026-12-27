@@ -880,6 +880,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     // A preview that finished rendering shows if the pointer still rests on its formula or figure.
     m_previewPopup = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint);
     m_previewPopup->setObjectName("preview");
+    m_previewPopup->setAttribute(Qt::WA_TranslucentBackground); // nothing behind the round corners
     m_previewPopup->setStyleSheet(themed("QLabel#preview { background:white; border:1px solid #3F4947; border-radius:4px; padding:8px; }"));
     viewport()->setMouseTracking(true);
     connect(this, &Editor::previewReady, this, [this]
@@ -974,6 +975,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
         connect(button, &QToolButton::clicked, this, [this, text = QString::fromUtf8(text)]
         {
             m_selectionBar->hide();
+            m_barUsed.start();
             if (text.isEmpty()) toggleComment(); else insertTemplate(text);
             setFocus();
         });
@@ -1515,6 +1517,7 @@ bool Editor::eventFilter(QObject *object, QEvent *event)
     if (object == m_gutter && event->type() == QEvent::Paint) { paintGutter(); return true; }
     if (object == m_gutter && event->type() == QEvent::MouseButtonPress)
     {
+        if (static_cast<QMouseEvent *>(event)->button() != Qt::LeftButton) return true;
         // A click beside a foldable line folds or unfolds it.
         int y = int(static_cast<QMouseEvent *>(event)->position().y());
         toggleFold(cursorForPosition(QPoint(0, y)).blockNumber());
@@ -1647,7 +1650,8 @@ void Editor::unfoldAll()
 void Editor::paintEvent(QPaintEvent *event)
 {
     QTextEdit::paintEvent(event);
-    // A ⋯ badge after each folded line, as in VS Code.
+    // A ⋯ badge after each folded line, as in VS Code; a click on it unfolds the line.
+    m_badges.clear();
     QPainter painter(viewport());
     painter.setRenderHint(QPainter::Antialiasing);
     QPointF scroll(horizontalScrollBar()->value(), verticalScrollBar()->value());
@@ -1660,6 +1664,7 @@ void Editor::paintEvent(QPaintEvent *event)
         QTextLine line = block.layout()->lineAt(block.layout()->lineCount() - 1);
         QRectF badge(rect.left() + line.naturalTextRect().right() + 8, rect.top() + line.y() + 2,
                      fontMetrics().horizontalAdvance("⋯") + 10, line.height() - 4);
+        m_badges << qMakePair(badge, block.blockNumber());
         painter.setPen(Qt::NoPen);
         painter.setBrush(themeColor("#1F2624"));
         painter.drawRoundedRect(badge, 3, 3);
@@ -1823,6 +1828,15 @@ int Editor::markLine(int buildLine) const
 
 bool Editor::viewportEvent(QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)
+    {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        // The second half of a double-click on the bar's button would select a word behind it.
+        if (m_barUsed.isValid() && m_barUsed.elapsed() < QApplication::doubleClickInterval()) return true;
+        if (mouse->button() == Qt::LeftButton)
+            for (const auto &[badge, line] : std::as_const(m_badges))
+                if (badge.contains(mouse->position())) { toggleFold(line); return true; }
+    }
     if (event->type() == QEvent::ToolTip)
     {
         auto *help = static_cast<QHelpEvent *>(event);

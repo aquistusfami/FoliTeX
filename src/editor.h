@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QTextEdit>
 #include <QPropertyAnimation>
 #include <QSyntaxHighlighter>
@@ -214,6 +215,8 @@ private:
     QCache<QString, QPixmap> m_previews{16 * 1024}; // key -> image (cost in KiB), null when rendering failed
     QPixmap remember(const QString &key, const QPixmap &pixmap);
     QSet<QString> m_rendering;
+    QList<QPair<QRectF, int>> m_badges; // of the folded lines on the screen, with their block numbers
+    QElapsedTimer m_barUsed;
     QFrame *m_selectionBar; // formatting buttons above a mouse selection
     void showSelectionBar();
     QLabel *m_previewPopup; // a tooltip-like window that shows the pixmap 1:1, unlike QToolTip's scaled <img>
