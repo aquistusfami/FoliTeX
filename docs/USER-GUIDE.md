@@ -225,10 +225,21 @@ Known limitations include the following.
 
 ### Updating the Windows portable app
 
-**Help → Check for updates** checks for a newer stable Windows x64 ZIP on GitHub Releases.
-When a release is available, choose **Update**, wait for the download and verification, then
-choose **Restart to update**. Save open edits if prompted. Use a dedicated writable folder on
-a local NTFS drive for the app and keep your projects elsewhere. The updater requires the
-parent folder to be writable only by your account and system administrators. The original package is kept in
-the adjacent update folder under `previous` after installation. Older portable builds without
-the updater need a one-time manual upgrade.
+FoliTeX asks GitHub once a day whether a newer stable release exists. The status bar and the
+**Help** menu say so when there is one. **Help → Check for updates daily** turns this off, and
+**Help → Check for updates…** checks at any time. Builds from source have no updater.
+
+1. Choose **Help → Update to FoliTeX X.Y.Z…**, then **Update**. FoliTeX checks the
+   maintainer's signature before it downloads and unpacks the new version.
+2. Choose **Restart to update** and save open edits if asked.
+
+If the new version does not start, the previous one is put back. Otherwise FoliTeX deletes the
+previous version after running for a minute.
+
+- Keep the app in its own folder on a local NTFS drive, and your projects elsewhere. An update
+  stops if the FoliTeX folder has changed or extra files.
+- Only you and the administrators may have write access to the folder that contains FoliTeX.
+  A folder in your user profile works; `C:\FoliTeX` usually does not.
+- If the power fails during the restart, the FoliTeX folder may be missing. Move
+  `.folitex-update-…\previous` from beside it back to its old place and rename it.
+- Version 0.10.1 and earlier have no updater. Replace them by hand once.

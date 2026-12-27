@@ -80,6 +80,7 @@ class Window : public QMainWindow
 public:
     explicit Window();
     QMenu &helpMenu() const { return *m_helpMenu; }
+    void notify(const QString &text) { keepStatus(text); }
     ~Window() override;
     bool openSource(const QString &path);
     void openPdf(const QString &path);

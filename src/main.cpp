@@ -249,7 +249,7 @@ int main(int argc, char **argv)
 #ifdef Q_OS_WIN
     if (!parser.isSet(quitAfter) && !parser.isSet(screenshot) && !parser.isSet(pdfOnly)
         && !parser.isSet(buildOpt) && !parser.isSet(quitOnBuild))
-        WindowsUpdate::attach(window, window.helpMenu());
+        WindowsUpdate::attach(window, window.helpMenu(), [&window](const QString &text) { window.notify(text); });
 #endif
     if (parser.isSet(quitOnBuild))
         QObject::connect(&window, &Window::buildFinished, [&app](bool ok) { app.exit(ok ? 0 : 1); });

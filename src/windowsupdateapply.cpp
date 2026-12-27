@@ -57,12 +57,22 @@ static bool launch(const fs::path &root)
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child{};
+    SetErrorMode(SEM_FAILCRITICALERRORS); // a missing DLL ends the process instead of opening a dialog
     if (!CreateProcessW(program.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, root.c_str(), &startup, &child))
         return false;
     CloseHandle(child.hThread);
-    const bool running = WaitForSingleObject(child.hProcess, 1400) == WAIT_TIMEOUT;
+    // The first start of new files can take minutes while Windows Defender checks them.
+    const bool ready = WaitForInputIdle(child.hProcess, 5 * 60 * 1000) == 0;
+    DWORD code = 1;
+    const bool ended = WaitForSingleObject(child.hProcess, ready ? 3000 : 0) == WAIT_OBJECT_0;
+    if (!ready && !ended)
+    {
+        TerminateProcess(child.hProcess, 1); // so that the previous version can be put back
+        WaitForSingleObject(child.hProcess, 10000);
+    }
+    const bool good = ready && (!ended || (GetExitCodeProcess(child.hProcess, &code) && code == 0));
     CloseHandle(child.hProcess);
-    return running;
+    return good;
 }
 
 static bool matchesPin(HANDLE pin, const fs::path &staging)

@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QDialog>
 #include <QDirIterator>
@@ -21,6 +22,7 @@
 #include <QSysInfo>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QUuid>
 #include <QThread>
 #include <QTimer>
@@ -30,6 +32,7 @@
 #include <archive_entry.h>
 #include <qt_windows.h>
 #include <aclapi.h>
+#include <bcrypt.h>
 #include <sddl.h>
 #include <memory>
 
@@ -41,6 +44,7 @@ const QString repository = "aquistusfami/FoliTeX";
 const QString marker = "folitex-portable-files.txt";
 const QString helper = "folitex-updater.exe";
 constexpr qint64 archiveLimit = 256 * 1024 * 1024;
+const QByteArray updateKey = FOLITEX_UPDATE_KEY; // P-256 public key, X then Y; empty: no updates
 
 bool plainPath(const QString &path)
 {
@@ -351,17 +355,36 @@ bool startApply(const QString &program, const QString &installation, const Stagi
 class Controller : public QObject
 {
 public:
-    Controller(QMainWindow &window, QMenu &helpMenu, QString installation)
-        : QObject(&window), m_window(window), m_installation(std::move(installation))
+    Controller(QMainWindow &window, QMenu &helpMenu, QString installation, std::function<void(const QString &)> notify)
+        : QObject(&window), m_window(window), m_installation(std::move(installation)), m_notify(std::move(notify))
     {
-        auto *action = helpMenu.addAction("Check for updates…");
-        connect(action, &QAction::triggered, this, [this] { open(); if (!m_reply && !m_staging) check(); });
-        QTimer::singleShot(1500, this, [this] { if (!m_reply && !m_staging) check(); });
+        m_action = helpMenu.addAction("Check for updates…");
+        connect(m_action, &QAction::triggered, this, [this] { open(); if (!m_reply && !m_staging && !m_release.size) check(); });
+        auto *automatic = helpMenu.addAction("Check for updates daily");
+        automatic->setCheckable(true);
+        automatic->setChecked(QSettings().value("updates/daily", true).toBool());
+        connect(automatic, &QAction::toggled, this, [](bool on) { QSettings().setValue("updates/daily", on); });
+        QTimer::singleShot(1500, this, [this, automatic]
+        {
+            const auto last = QSettings().value("updates/checked").toDateTime();
+            const auto now = QDateTime::currentDateTimeUtc();
+            if (automatic->isChecked() && !m_reply && !m_staging && !(last.isValid() && last <= now && last.secsTo(now) < 24 * 3600))
+                check();
+        });
+        // Late enough for the helper that installed this version to have finished.
+        QTimer::singleShot(60 * 1000, this, [parent = QFileInfo(m_installation).absolutePath()]
+        {
+            auto *task = QThread::create([parent] { removeOldUpdates(parent); });
+            connect(task, &QThread::finished, task, &QObject::deleteLater);
+            task->start(QThread::LowPriority);
+        });
     }
 
 private:
     QMainWindow &m_window;
     QString m_installation;
+    std::function<void(const QString &)> m_notify;
+    QAction *m_action = nullptr;
     QDialog *m_dialog = nullptr;
     QLabel *m_label = nullptr;
     QPushButton *m_button = nullptr;
@@ -376,6 +399,8 @@ private:
     int m_redirects = 0;
     bool m_ready = false;
     QString m_status;
+    QByteArray m_signature;
+    static constexpr auto changedFolder = "The FoliTeX folder contains changed or extra files, which an update would remove. Move them out, or extract the new version into another folder.";
 
     void open()
     {
@@ -386,6 +411,7 @@ private:
             auto *layout = new QVBoxLayout(m_dialog);
             m_label = new QLabel(m_dialog);
             m_label->setWordWrap(true);
+            m_label->setFixedWidth(m_label->fontMetrics().averageCharWidth() * 64);
             layout->addWidget(m_label);
             m_button = new QPushButton(m_dialog);
             layout->addWidget(m_button);
@@ -408,6 +434,8 @@ private:
         m_button->setText(m_ready ? "Restart to update" : m_reply && m_staging ? "Cancel download" :
                           m_release.size ? "Update" : "Check for updates");
         m_button->setEnabled(m_ready || (m_reply && m_staging) || (!m_reply && !m_staging));
+        m_label->setMinimumHeight(m_label->heightForWidth(m_label->width()));
+        m_dialog->adjustSize();
     }
 
     void showStatus(const QString &status)
@@ -424,7 +452,6 @@ private:
         request.setRawHeader("User-Agent", "FoliTeX-Windows-Portable");
         auto *reply = m_network.get(request);
         reply->setReadBufferSize(256 * 1024);
-        QTimer::singleShot(15 * 60 * 1000, reply, [reply] { if (reply->isRunning()) reply->abort(); });
         m_reply = reply;
         return reply;
     }
@@ -452,10 +479,13 @@ private:
                 return;
             }
             receive();
+            QSettings().setValue("updates/checked", QDateTime::currentDateTimeUtc());
             if (m_metadata.size() <= 1024 * 1024)
                 m_release = parseRelease(m_metadata, QCoreApplication::applicationVersion());
-            showStatus(m_release.size ? "A FoliTeX update is available." : "No compatible update available.");
-            if (m_release.size) open();
+            showStatus(m_release.size ? "FoliTeX " + m_release.version + " is available." : "No compatible update available.");
+            m_action->setText(m_release.size ? "Update to FoliTeX " + m_release.version + "…" : "Check for updates…");
+            if (m_release.size && !(m_dialog && m_dialog->isVisible()))
+                m_notify("FoliTeX " + m_release.version + " is available. Help → Update installs it.");
         });
     }
 
@@ -468,30 +498,41 @@ private:
 
     void download()
     {
+        if (!regularTree(m_installation)) { showStatus(changedFolder); return; }
         m_staging = std::make_shared<StagingDirectory>(QFileInfo(m_installation).absolutePath());
-        if (!m_staging->isValid()) { failed("Could not create secure staging. Move FoliTeX to a local folder whose parent is writable only by you and system administrators."); return; }
+        if (!m_staging->isValid()) { failed("FoliTeX cannot update itself here, because other accounts could change files in the folder that contains it. Move the FoliTeX folder into your user folder and try again."); return; }
         m_download.setFileName(m_staging->filePath("update.zip"));
         if (!m_download.open(QIODevice::WriteOnly)) { failed("Could not create update ZIP."); return; }
         m_received = 0;
         m_redirects = 0;
         m_hash.reset();
-        downloadFrom(m_release.url);
+        m_signature.clear();
+        downloadFrom(m_release.signatureUrl);
     }
 
     void downloadFrom(const QUrl &url)
     {
+        const bool signature = m_signature.isEmpty(); // the signature comes first, then the package
         auto *reply = get(url);
-        showStatus("Downloading update…");
-        auto receive = [this, reply]
+        if (signature) showStatus("Checking the update's signature…");
+        auto receive = [this, reply, signature]
         {
             const auto bytes = reply->readAll();
             if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return;
+            if (signature)
+            {
+                m_metadata += bytes;
+                if (m_metadata.size() > 1024) reply->abort();
+                return;
+            }
             m_received += bytes.size();
             if (m_received > m_release.size || m_download.write(bytes) != bytes.size()) { reply->abort(); return; }
             m_hash.addData(bytes);
+            showStatus(QString("Downloading update… %1 of %2 MB").arg(m_received / 1000000).arg(m_release.size / 1000000));
         };
+        if (signature) m_metadata.clear();
         connect(reply, &QNetworkReply::readyRead, this, receive);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, receive]
+        connect(reply, &QNetworkReply::finished, this, [this, reply, receive, signature]
         {
             m_reply = nullptr;
             reply->deleteLater();
@@ -509,9 +550,21 @@ private:
                 return;
             }
             receive();
+            if (signature)
+            {
+                m_signature = m_metadata.trimmed();
+                if (!signatureValid(m_release, m_signature, updateKey))
+                {
+                    failed("The update is not signed by the FoliTeX maintainer. It was not downloaded.");
+                    return;
+                }
+                m_redirects = 0;
+                downloadFrom(m_release.url);
+                return;
+            }
             if (m_received != m_release.size || m_hash.result().toHex() != m_release.sha256 || !m_download.flush())
             {
-                failed("The update did not match the size or SHA-256 published by GitHub.");
+                failed("The download does not match the signed update.");
                 return;
             }
             m_download.close();
@@ -535,7 +588,7 @@ private:
     {
         if (!regularTree(m_installation))
         {
-            showStatus("The portable folder contains changed or extra files. Install the update in a separate folder.");
+            showStatus(changedFolder);
             return;
         }
         const QString copiedHelper = m_staging->filePath(helper);
@@ -580,17 +633,73 @@ Release parseRelease(const QByteArray &json, const QString &currentVersion)
     const QString name = "FoliTeX-" + version + "-windows-x64.zip";
     const QUrl expected("https://github.com/" + repository + "/releases/download/" + tag + '/' + name);
     Release result;
+    bool isSigned = false;
     for (const auto &value : object["assets"].toArray())
     {
         const auto asset = value.toObject();
+        if (asset["name"].toString() == name + ".sig")
+            isSigned = asset["browser_download_url"].toString() == expected.toString() + ".sig";
         if (asset["name"].toString() != name) continue;
         const auto hash = digest.match(asset["digest"].toString());
         const qint64 size = asset["size"].toInteger();
-        if (result.size || asset["browser_download_url"].toString() != expected.toString() ||
+        if (!result.url.isEmpty() || asset["browser_download_url"].toString() != expected.toString() ||
             !hash.hasMatch() || size <= 0 || size > archiveLimit) return {};
-        result = {expected, hash.captured(1).toLatin1(), size};
+        result = {expected, QUrl(expected.toString() + ".sig"), version, hash.captured(1).toLatin1(), size};
     }
+    if (!isSigned) return {};
     return result;
+}
+
+bool signatureValid(const Release &release, const QByteArray &signature, const QByteArray &publicKey)
+{
+    static const QRegularExpression hex("^[0-9a-f]{128}$");
+    if (!hex.match(signature).hasMatch() || !hex.match(publicKey).hasMatch()) return false;
+    // The version is signed too, so an old signed package cannot be offered as a new one.
+    const auto message = "FoliTeX update 1\n" + release.version.toLatin1() + '\n' + release.sha256 + '\n';
+    auto digest = QCryptographicHash::hash(message, QCryptographicHash::Sha256);
+    auto raw = QByteArray::fromHex(signature);
+    const BCRYPT_ECCKEY_BLOB header{BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32};
+    auto blob = QByteArray(reinterpret_cast<const char *>(&header), sizeof(header)) + QByteArray::fromHex(publicKey);
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    const auto bytes = [](QByteArray &data) { return reinterpret_cast<PUCHAR>(data.data()); };
+    const bool valid = BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0))
+        && BCRYPT_SUCCESS(BCryptImportKeyPair(algorithm, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key, bytes(blob), ULONG(blob.size()), 0))
+        && BCRYPT_SUCCESS(BCryptVerifySignature(key, nullptr, bytes(digest), ULONG(digest.size()), bytes(raw), ULONG(raw.size()), 0));
+    if (key) BCryptDestroyKey(key);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    return valid;
+}
+
+void removeOldUpdates(const QString &parent)
+{
+    static const QRegularExpression ours("^\\.folitex-update-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$");
+    const auto filter = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+    for (const auto &name : QDir(parent).entryList({".folitex-update-*"}, filter))
+    {
+        const QString path = QDir(parent).filePath(name);
+        if (!ours.match(name).hasMatch()) continue;
+        const auto known = [&]
+        {
+            for (const auto &child : QDir(path).entryList(filter))
+                if (!QStringList{"FoliTeX", "previous", "update.zip", helper}.contains(child)) return false;
+            QDirIterator entries(path, filter, QDirIterator::Subdirectories);
+            while (entries.hasNext()) // never delete through a junction
+                if (GetFileAttributesW(QDir::toNativeSeparators(entries.next()).toStdWString().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+                    return false; // also when the attributes cannot be read
+            return !QFileInfo::exists(path + "/previous") || regularTree(path + "/previous");
+        };
+        // A download or installation in progress keeps the folder open without sharing deletion, so this fails.
+        HANDLE handle = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) continue;
+        FILE_ATTRIBUTE_TAG_INFO info{};
+        const bool plain = GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info))
+            && (info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+        CloseHandle(handle);
+        if (plain && known()) QDir(path).removeRecursively();
+    }
 }
 
 QString stagePackage(const QString &file, const QString &destination)
@@ -612,9 +721,10 @@ QString testSecureStaging(const QString &parent, QString &stagingPath)
         return "Could not write a fixture file in secure staging.";
     return {};
 }
-void attach(QMainWindow &window, QMenu &helpMenu)
+
+void attach(QMainWindow &window, QMenu &helpMenu, std::function<void(const QString &)> notify)
 {
-    if (QSysInfo::buildCpuArchitecture() != "x86_64") return;
+    if (updateKey.isEmpty() || QSysInfo::buildCpuArchitecture() != "x86_64") return;
     const QString installation = QCoreApplication::applicationDirPath();
     const QString native = QDir::toNativeSeparators(installation);
     if (native.size() < 4 || native[1] != ':' || GetDriveTypeW(native.left(3).toStdWString().c_str()) != DRIVE_FIXED)
@@ -629,6 +739,6 @@ void attach(QMainWindow &window, QMenu &helpMenu)
     } while (directory.cdUp());
     if (!QFileInfo::exists(installation + '/' + marker) || !QFileInfo::exists(installation + '/' + helper)) return;
     QSslSocket::setActiveBackend("schannel");
-    new Controller(window, helpMenu, installation);
+    new Controller(window, helpMenu, installation, std::move(notify));
 }
 }

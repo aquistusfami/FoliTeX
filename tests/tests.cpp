@@ -7,6 +7,7 @@
 #include "agent.h"
 #ifdef Q_OS_WIN
 #include "windowsupdate.h"
+#include <qt_windows.h>
 #endif
 #ifdef FOLITEX_WINDOWS_TERMINAL
 #include "winterminal.h"
@@ -3419,7 +3420,9 @@ void Tests::windowsPortableUpdate()
       "name":"FoliTeX-0.10.2-windows-x64.zip",
       "size":1024,
       "browser_download_url":"https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.2/FoliTeX-0.10.2-windows-x64.zip",
-      "digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]})";
+      "digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"},{
+      "name":"FoliTeX-0.10.2-windows-x64.zip.sig",
+      "browser_download_url":"https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.2/FoliTeX-0.10.2-windows-x64.zip.sig"}]})";
     using namespace WindowsUpdate;
     QCOMPARE(parseRelease(json, "0.10.1").size, qint64(1024));
     QCOMPARE(parseRelease(json, "0.10.2").size, qint64(0));
@@ -3430,6 +3433,24 @@ void Tests::windowsPortableUpdate()
     QCOMPARE(parseRelease(changed.replace("sha256:", "sha1:"), "0.10.1").size, qint64(0));
     changed = json;
     QCOMPARE(parseRelease(changed.replace("\"prerelease\":false", "\"prerelease\":true"), "0.10.1").size, qint64(0));
+    changed = json;
+    QCOMPARE(parseRelease(changed.replace("x64.zip.sig\",\n", "x64.zip.txt\",\n"), "0.10.1").size, qint64(0)); // no signature
+
+    // Made by packaging/windows/sign-update.sh with a throwaway key.
+    const QByteArray key = "f3ebaaeaaa6f70b2d3668edc1d74563bbd68516675093a1fca2a495841fab43587c4527882121a840bd7cc28db0d6601bcfca637b1d62a4f866964e28d5aef01";
+    const QByteArray signature = "fd2a425b54fe992d11148dc22bee71f6ca934f022b79910e52a91c0be7f9fec90a0b5a0eeecc1c6232b845fad274fb9b407885205fdb60be0b421925ea411c97";
+    auto release = parseRelease(json, "0.10.1");
+    QVERIFY(signatureValid(release, signature, key));
+    QVERIFY(!signatureValid(release, signature, {}));
+    QVERIFY(!signatureValid(release, {}, key));
+    auto wrong = signature;
+    wrong[5] = wrong[5] == '0' ? '1' : '0';
+    QVERIFY(!signatureValid(release, wrong, key));
+    release.version = "0.10.3"; // an old package offered as a newer version
+    QVERIFY(!signatureValid(release, signature, key));
+    release = parseRelease(json, "0.10.1");
+    release.sha256[0] = release.sha256[0] == '0' ? '1' : '0';
+    QVERIFY(!signatureValid(release, signature, key));
     QVERIFY(downloadLocationAllowed(QUrl("https://release-assets.githubusercontent.com/file?test=1")));
     QVERIFY(!downloadLocationAllowed(QUrl("http://release-assets.githubusercontent.com/file")));
     QVERIFY(!downloadLocationAllowed(QUrl("https://release-assets.githubusercontent.com.example.invalid/file")));
@@ -3476,6 +3497,29 @@ void Tests::windowsPortableUpdate()
         QVERIFY(!stagePackage(zip, dir.filePath("bad-" + QString::number(i))).isEmpty());
     }
     QVERIFY(!QFileInfo::exists(dir.filePath("escaped")));
+
+    // Clean up after earlier updates, but only folders that are ours, unused and hold nothing else.
+    const auto staging = [&](const QString &digit) { return dir.filePath(".folitex-update-" + QString(8, digit[0]) + "-1111-1111-1111-111111111111"); };
+    writeZip({});
+    for (const QString digit : {"a", "b", "c"})
+    {
+        QCOMPARE(stagePackage(zip, staging(digit)), QString());
+        QVERIFY(QDir().rename(staging(digit) + "/FoliTeX", staging(digit) + "/previous"));
+        write(staging(digit) + "/folitex-updater.exe", "fixture");
+    }
+    write(staging("b") + "/previous/my-thesis.tex", "keep");
+    QVERIFY(QDir().mkpath(dir.filePath(".folitex-update-notes")));
+    HANDLE inUse = CreateFileW(QDir::toNativeSeparators(staging("c")).toStdWString().c_str(), FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    QVERIFY(inUse != INVALID_HANDLE_VALUE);
+    removeOldUpdates(dir.path());
+    QVERIFY(!QFileInfo::exists(staging("a")));
+    QVERIFY(QFileInfo::exists(staging("b") + "/previous/my-thesis.tex"));
+    QVERIFY(QFileInfo::exists(staging("c") + "/previous/folitex.exe"));
+    QVERIFY(QFileInfo::exists(dir.filePath(".folitex-update-notes")));
+    CloseHandle(inUse);
+    removeOldUpdates(dir.path());
+    QVERIFY(!QFileInfo::exists(staging("c")));
 #endif
 }
 void Tests::windowsAgentTerminal()
