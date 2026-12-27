@@ -79,6 +79,7 @@ class Window : public QMainWindow
     friend class Tests;
 public:
     explicit Window();
+    QMenu &helpMenu() const { return *m_helpMenu; }
     ~Window() override;
     bool openSource(const QString &path);
     void openPdf(const QString &path);
@@ -248,6 +249,7 @@ private:
     double m_pdfScale = 0;
     class LiveSession *m_live;
     QMenu *m_templatesMenu;
+    QMenu *m_helpMenu;
     QPointer<QWidget> m_welcome; // start actions over an empty Untitled tab
     void updateWelcome();
     void placeWelcome();

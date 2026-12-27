@@ -15,6 +15,10 @@
 #ifdef FOLITEX_TERMINAL
 #include <qtermwidget.h>
 #endif
+#ifdef FOLITEX_WINDOWS_TERMINAL
+#include "winterminal.h"
+#include <QKeyEvent>
+#endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -26,11 +30,24 @@ QList<AgentPanel::Agent> AgentPanel::installedAgents()
     const QString home = QDir::homePath();
     QStringList extra = {home + "/.local/bin", home + "/.npm-global/bin", home + "/.bun/bin", home + "/.opencode/bin"};
     if (!qEnvironmentVariableIsEmpty("APPDATA")) extra << qEnvironmentVariable("APPDATA") + "/npm"; // npm's global folder on Windows
+#ifdef Q_OS_WIN
+    QStringList paths;
+    for (const auto &part : qEnvironmentVariable("PATH").split(';', Qt::SkipEmptyParts))
+    {
+        const auto path = part.trimmed();
+        if (QDir::isAbsolutePath(path)) paths << path;
+    }
+    paths += extra;
+#endif
     QList<Agent> found;
     for (const Agent &agent : known)
     {
+#ifdef Q_OS_WIN
+        const QString path = QStandardPaths::findExecutable(agent.program, paths);
+#else
         QString path = QStandardPaths::findExecutable(agent.program);
         if (path.isEmpty()) path = QStandardPaths::findExecutable(agent.program, extra);
+#endif
         if (!path.isEmpty()) found.append({agent.name, path, agent.promptFlag});
     }
     return found;
@@ -38,7 +55,7 @@ QList<AgentPanel::Agent> AgentPanel::installedAgents()
 
 bool AgentPanel::embedded()
 {
-#ifdef FOLITEX_TERMINAL
+#if defined(FOLITEX_TERMINAL) || defined(FOLITEX_WINDOWS_TERMINAL)
     return true;
 #else
     return false;
@@ -58,6 +75,12 @@ AgentPanel::AgentPanel(std::function<QString()> directory, QWidget *parent)
     external->setToolTip("Run the agent in your own terminal emulator ($TERMINAL)");
     row->addWidget(m_agents);
     row->addWidget(m_start);
+#ifdef FOLITEX_WINDOWS_TERMINAL
+    m_stop = new QPushButton("Stop");
+    m_stop->hide();
+    row->addWidget(m_stop);
+    connect(m_stop, &QPushButton::clicked, this, [this] { stop(); });
+#endif
     row->addWidget(external);
     row->addStretch();
     m_layout->addLayout(row);
@@ -80,12 +103,12 @@ void AgentPanel::refresh()
     for (const Agent &agent : installedAgents()) m_agents->addItem(agent.name, QStringList{agent.program, agent.promptFlag});
     if (int i = m_agents->findText(chosen); i >= 0) m_agents->setCurrentIndex(i);
     const bool any = m_agents->count();
-    m_agents->setEnabled(any);
+    m_agents->setEnabled(any && !m_terminal);
     for (auto *button : findChildren<QPushButton *>()) button->setEnabled(any);
     if (m_terminal) return;
     m_hint->setText(any ? QString("Runs the agent in %1. Files it edits reload here; Ctrl+Z undoes a reload.%2")
                               .arg(QDir::toNativeSeparators(m_directory()),
-                                   embedded() ? "" : "\nThis build has no embedded terminal (qtermwidget); Start opens your terminal.")
+                                   embedded() ? "" : "\nThis build has no embedded terminal. Start opens your terminal.")
                         : "No coding agent found. Install Claude Code (claude), Codex (codex), Gemini CLI (gemini), Antigravity (agy) or OpenCode (opencode) and sign in once in a terminal.");
 }
 
@@ -104,6 +127,21 @@ QStringList AgentPanel::command(const QString &prompt) const
 void AgentPanel::send(const QString &prompt)
 {
     if (program().isEmpty()) { refresh(); return; } // the hint says what to install
+#ifdef FOLITEX_WINDOWS_TERMINAL
+    if (m_terminal)
+    {
+        auto *terminal = static_cast<WindowsTerminal *>(m_terminal.data());
+        emit starting();
+        terminal->paste(prompt);
+        QTimer::singleShot(150, terminal, [terminal]
+        {
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QCoreApplication::sendEvent(terminal, &enter);
+        });
+        terminal->setFocus();
+        return;
+    }
+#endif
 #ifdef FOLITEX_TERMINAL
     if (auto *terminal = qobject_cast<QTermWidget *>(m_terminal.data()))
     {
@@ -122,7 +160,31 @@ void AgentPanel::start(const QString &prompt)
 {
     const QString exe = program();
     if (exe.isEmpty()) return;
-#ifdef FOLITEX_TERMINAL
+#if defined(FOLITEX_WINDOWS_TERMINAL)
+    stop();
+    auto *terminal = new WindowsTerminal(this);
+    connect(terminal, &WindowsTerminal::finished, this, [this](const QString &error)
+    {
+        stop();
+        m_hint->setText(error.isEmpty() ? "The agent exited. Start runs it again." : error);
+    });
+    m_hint->hide();
+    m_layout->addWidget(terminal, 1);
+    m_terminal = terminal;
+    m_start->setText("Restart");
+    m_stop->show();
+    m_agents->setEnabled(false);
+    const bool shim = exe.endsWith(".cmd", Qt::CaseInsensitive) || exe.endsWith(".bat", Qt::CaseInsensitive);
+    if (shim && !prompt.isEmpty())
+    {
+        QGuiApplication::clipboard()->setText(prompt);
+        m_hint->setText("The prompt is on the clipboard. Paste it into the agent terminal.");
+        m_hint->show();
+    }
+    emit starting();
+    terminal->start(exe, shim ? QStringList() : command(prompt), m_directory());
+    terminal->setFocus();
+#elif defined(FOLITEX_TERMINAL)
     stop();
     auto *terminal = new QTermWidget(0, this);
     terminal->setShellProgram(exe);
@@ -155,6 +217,12 @@ void AgentPanel::stop()
     m_terminal = nullptr;
     if (!terminal) return;
     terminal->disconnect(this);
+#ifdef FOLITEX_WINDOWS_TERMINAL
+    static_cast<WindowsTerminal *>(terminal)->stop();
+    m_stop->hide();
+    m_agents->setEnabled(m_agents->count() != 0);
+#endif
+    terminal->hide();
     terminal->deleteLater(); // closes the pty, which hangs up the agent
     m_hint->show();
     m_start->setText("Start");

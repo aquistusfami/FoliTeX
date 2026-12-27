@@ -119,7 +119,7 @@ application and delete the extracted folder.
 To build from source, use an MSYS2 CLANG64 shell.
 
 ```bash
-pacman -S --needed git diffutils mingw-w64-clang-x86_64-{clang,lld,cmake,ninja,pkgconf,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell}
+pacman -S --needed git diffutils mingw-w64-clang-x86_64-{clang,lld,cmake,ninja,pkgconf,qt6-base,qt6-svg,poppler-qt6,libarchive,hunspell,libvterm}
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ./build/folitex.exe
@@ -127,7 +127,7 @@ cmake --build build --parallel
 
 Install [TeX Live for Windows](https://tug.org/texlive/windows.html) and put its binaries on PATH.
 Keep the runtime DLLs and the Qt plugin directories beside the executable when moving it
-outside MSYS2. The agent opens in a separate terminal.
+outside MSYS2. The optional libvterm package enables the embedded Windows Agent terminal.
 
 ## macOS (experimental)
 

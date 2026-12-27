@@ -33,6 +33,8 @@ The workflow does not upload files.
 - **Windows:** download the `windows-portable-unsigned` artifact from the tag's run and name
   the ZIP `FoliTeX-X.Y.Z-windows-x64.zip`. It must contain one `FoliTeX/` folder.
   Signing is described in [WINDOWS-SIGNING.md](WINDOWS-SIGNING.md).
+  Keep the portable inventory and update helper in the ZIP. The in-app updater uses the SHA-256
+  digest and size reported for this exact ZIP asset by the GitHub Releases API.
 - **Arch Linux:** in `packaging/aur`, set `pkgver`, reset `pkgrel` to 1, then run:
 
   ```bash

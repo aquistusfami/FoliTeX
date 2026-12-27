@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows portable builds can check for updates from GitHub Releases, download the package, and install it on restart.
+
+- Embed the Agent terminal in supported Windows builds using ConPTY and libvterm.
+
 ## 0.10.1 — 2026-12-25
 
 Security fixes for opening projects from other people. Everyone should update, above all on Windows.

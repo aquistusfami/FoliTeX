@@ -946,7 +946,7 @@ Window::Window() : m_runner(this)
         for (int i = 0; i < m_tabs->count(); ++i) setTabTitle(qobject_cast<Editor *>(m_tabs->widget(i)));
         keepStatus(message);
     });
-    menu = menuBar->addMenu("&Help");
+    menu = m_helpMenu = menuBar->addMenu("&Help");
     add("Keyboard shortcuts", QKeySequence(), [this] { showPalette(false); }); // the palette lists every command with its key
     add("About FoliTeX", QKeySequence(), [this]
     {

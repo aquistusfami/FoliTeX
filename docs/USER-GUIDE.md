@@ -129,8 +129,10 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Right-click a build problem → **Fix with agent** sends the error, its location and the
   build command, like Overleaf's Error Assist; the agent's edits appear in the editor.
 - Open files are saved before a prompt is sent, so the agent reads what you see.
-- On Windows, an agent installed as a `.cmd` file (npm does this) starts without the
-  prompt; FoliTeX puts it on the clipboard for you to paste.
+- On Windows, **Start** opens the embedded Agent terminal in builds with libvterm.
+  **Stop** closes the session and its child processes. **Open in terminal** opens
+  a separate window. An agent installed as a `.cmd` file (npm does this) starts
+  without the prompt; FoliTeX puts it on the clipboard for you to paste.
 
 ### Workspace and interface
 
@@ -218,3 +220,13 @@ Known limitations include the following.
   the editor keeps pixel-smooth scrolling (Qt `QTextEdit`).
 - Developed on Linux (Arch, Wayland); the automated tests run offscreen at 100 %,
   125 % and 200 % scale. Native Windows and macOS builds are experimental.
+
+### Updating the Windows portable app
+
+**Help → Check for updates** checks for a newer stable Windows x64 ZIP on GitHub Releases.
+When a release is available, choose **Update**, wait for the download and verification, then
+choose **Restart to update**. Save open edits if prompted. Use a dedicated writable folder on
+a local NTFS drive for the app and keep your projects elsewhere. The updater requires the
+parent folder to be writable only by your account and system administrators. The original package is kept in
+the adjacent update folder under `previous` after installation. Older portable builds without
+the updater need a one-time manual upgrade.
