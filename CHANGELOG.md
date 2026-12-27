@@ -18,6 +18,8 @@ Version 0.10.1 and earlier cannot update themselves. On Windows, replace them by
   button. The agent no longer needs a separate window.
 - The Windows portable build can update itself from GitHub Releases. It checks once a day,
   which you can turn off in the Help menu, and installs only updates signed by the maintainer.
+- Fix a blank PDF and a busy processor core when a page was almost exactly as high as the view.
+- Fix the PDF losing its place, and showing a wrong page number, when its pane changed width.
 
 ## 0.10.1 — 2026-12-25
 
