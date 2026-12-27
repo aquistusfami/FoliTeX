@@ -13,6 +13,40 @@
 #include <QToolTip>
 
 // A tree or list whose hovered or selected row is one rounded bar over the full width, like a native source list.
+// A number that is entered whole: a click selects it, Enter takes it (or the nearest allowed one), Escape gives the old one back.
+class NumberBox : public QSpinBox
+{
+public:
+    explicit NumberBox(QWidget *returnFocus) : m_returnFocus(returnFocus) { setKeyboardTracking(false); }
+private:
+    QWidget *m_returnFocus;
+    void focusInEvent(QFocusEvent *event) override
+    {
+        QSpinBox::focusInEvent(event);
+        QTimer::singleShot(0, this, [this] { if (hasFocus()) selectAll(); }); // after the click has placed its cursor
+    }
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) { setValue(value()); m_returnFocus->setFocus(); return; }
+        QSpinBox::keyPressEvent(event);
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) m_returnFocus->setFocus();
+    }
+    QString digits(const QString &text) const { return QString(text).remove(suffix()).trimmed(); }
+    QValidator::State validate(QString &text, int &position) const override
+    {
+        const auto state = QSpinBox::validate(text, position);
+        bool number = false;
+        digits(text).toLongLong(&number);
+        return state == QValidator::Invalid && number ? QValidator::Intermediate : state;
+    }
+    void fixup(QString &text) const override
+    {
+        bool number = false;
+        const qlonglong wanted = digits(text).toLongLong(&number);
+        text = QString::number(number ? std::clamp<qlonglong>(wanted, minimum(), maximum()) : value()) + suffix();
+    }
+};
+
 template<class Tree> class RowTree : public Tree
 {
     // Only the primary button opens and closes a group; the others select its row.

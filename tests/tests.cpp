@@ -123,6 +123,7 @@ private slots:
     void wheelAnimation();
     void tiledPdf();
     void pageThatJustFits();
+    void readingPdf();
     void navigationHistory();
     void quickOpenAndCommands();
     void selectionBarAndFocusMode();
@@ -2850,9 +2851,89 @@ void Tests::darkPdfPages()
     viewer.viewport()->repaint();
     QCOMPARE(paper(), QColor(Qt::white));
     viewer.setDarkPages(true);
+    QVERIFY(paper().lightness() < 60); // at once, before the page is drawn again
+    viewer.viewport()->repaint();
+    QTRY_VERIFY_WITH_TIMEOUT(viewer.renderingIdle(), 5000);
     QVERIFY(paper().lightness() < 60);
     viewer.setDarkPages(false);
     QCOMPARE(paper(), QColor(Qt::white));
+}
+
+// Dark pages keep the colours of figures, a document reopens where it was left, and jumps can be taken back.
+void Tests::readingPdf()
+{
+    QTemporaryDir dir;
+    const auto make = [&](const QString &name, int pages)
+    {
+        QPdfWriter writer(dir.filePath(name));
+        writer.setPageSize(QPageSize(QPageSize::A5));
+        writer.setResolution(72);
+        QPainter painter(&writer);
+        for (int i = 0; i < pages; ++i)
+        {
+            if (i) writer.newPage();
+            painter.fillRect(0, 0, 420, 595, i ? Qt::white : Qt::blue);
+            painter.drawText(QPointF(60, 80), QString("Page %1").arg(i + 1));
+        }
+        return dir.filePath(name);
+    };
+    const QString longer = make("long.pdf", 30), other = make("other.pdf", 3);
+    Window window;
+    window.resize(1400, 800);
+    window.show();
+    auto *viewer = window.pdfView();
+    QSignalSpy loaded(viewer, &PdfView::documentReady);
+    const auto open = [&](const QString &path)
+    {
+        loaded.clear();
+        window.openPdf(path);
+        return QTest::qWaitFor([&] { return loaded.size() == 1; }, 5000);
+    };
+    QVERIFY(open(longer));
+    viewer->setDarkPages(true);
+    viewer->viewport()->repaint();
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->renderingIdle(), 5000);
+    const QColor blue = viewer->viewport()->grab().toImage().pixelColor(viewer->viewport()->width() / 2, 400);
+    QVERIFY2(blue.blue() > 180 && blue.red() < 60, qPrintable(blue.name()));
+
+    viewer->goToPage(17);
+    QCOMPARE(viewer->currentPage(), 17);
+    QVERIFY(open(other));
+    QCOMPARE(viewer->currentPage(), 1);
+    QVERIFY(open(longer));
+    QCOMPARE(viewer->currentPage(), 17);
+    auto *pane = window.m_pdfPane;
+    for (int i = 0; i < 2; ++i)
+    {
+        pane->hide();
+        QTest::qWait(20);
+        pane->show();
+        QTest::qWait(20);
+        QCOMPARE(viewer->currentPage(), 17);
+    }
+
+    // The page box: the whole number, on Enter; too large means the last page; Escape means no.
+    auto *box = window.findChild<QSpinBox *>("pageBox");
+    QVERIFY(box);
+    const auto enter = [&](const QString &text, Qt::Key key)
+    {
+        box->setFocus();
+        box->selectAll();
+        QTest::keyClicks(box, text);
+        QTest::keyClick(box, key);
+    };
+    enter("25", Qt::Key_Return);
+    QCOMPARE(viewer->currentPage(), 25);
+    enter("999", Qt::Key_Return);
+    QCOMPARE(viewer->currentPage(), 30);
+    enter("4", Qt::Key_Escape);
+    QCOMPARE(viewer->currentPage(), 30);
+    QCOMPARE(box->text(), "30");
+    QVERIFY(viewer->goBack());
+    QCOMPARE(viewer->currentPage(), 25);
+    QVERIFY(viewer->goBack());
+    QCOMPARE(viewer->currentPage(), 17);
+    QVERIFY(!viewer->goBack());
 }
 
 void Tests::navigationHistory()

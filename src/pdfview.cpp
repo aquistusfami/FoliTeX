@@ -69,6 +69,26 @@ void PdfRenderer::open(const QString &path, int generation)
     emit loaded(generation, sizes, {});
 }
 
+constexpr int darkPaper = 29, darkInk = 226;
+
+// Paper becomes dark and ink light, but red stays red and blue stays blue, so figures keep their meaning.
+static void swapLightness(QImage &image)
+{
+    if (image.isNull()) return;
+    image.convertTo(QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); ++y)
+    {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x)
+        {
+            const int r = qRed(line[x]), g = qGreen(line[x]), b = qBlue(line[x]);
+            const int shift = 255 - std::max({r, g, b}) - std::min({r, g, b});
+            const auto level = [shift](int c) { return darkPaper + (c + shift) * (darkInk - darkPaper) / 255; };
+            line[x] = qRgb(level(r), level(g), level(b));
+        }
+    }
+}
+
 void PdfRenderer::render(Tile tile)
 {
     QImage image;
@@ -83,6 +103,7 @@ void PdfRenderer::render(Tile tile)
         {
             double dpi = tile.dpi1000 / 1000.0;
             image = m_page->renderToImage(dpi, dpi, tile.pixels.x(), tile.pixels.y(), tile.pixels.width(), tile.pixels.height());
+            if (tile.dark) swapLightness(image);
         }
     }
     emit rendered(tile, image);
@@ -166,6 +187,7 @@ PdfView::PdfView(QWidget *parent) : QAbstractScrollArea(parent), m_renderer(new 
         }
         m_sizes = sizes;
         layoutPages();
+        if (m_places.contains(m_path)) setPlace(m_places.take(m_path)); // back to a document seen before
         emit documentReady(m_sizes.size());
         if (m_pendingSync && m_pendingSync->generation == generation)
         {
@@ -223,7 +245,7 @@ PdfView::PdfView(QWidget *parent) : QAbstractScrollArea(parent), m_renderer(new 
 void PdfView::tileFinished(Tile tile, QImage image)
 {
         m_busy = false;
-        if (tile.generation == m_generation && tile.dpi1000 == m_dpi1000 && !image.isNull())
+        if (tile.generation == m_generation && tile.dpi1000 == m_dpi1000 && tile.dark == (m_dark && !m_presenting) && !image.isNull())
         {
             int cost = int((image.sizeInBytes() + 1023) / 1024);
             m_cache.insert(tile.key(), new QImage(std::move(image)), cost);
@@ -259,6 +281,8 @@ void PdfView::resetDocument()
 void PdfView::clear()
 {
     m_generation = ++m_loadGeneration; // drops a load still on its way
+    if (!m_pages.isEmpty()) m_places.insert(m_path, place());
+    m_back.clear();
     m_path.clear();
     m_error.clear();
     m_loading = false;
@@ -273,6 +297,11 @@ void PdfView::open(const QString &path)
     const bool samePath = path == m_path;
     const bool keepExisting = samePath && !m_sizes.isEmpty();
     const bool hadPath = !m_path.isEmpty();
+    if (!samePath)
+    {
+        if (!m_pages.isEmpty() && !m_presenting) m_places.insert(m_path, place());
+        m_back.clear();
+    }
     m_path = path;
     ++m_loadGeneration;
     m_loading = true;
@@ -364,6 +393,7 @@ void PdfView::layoutPages()
 void PdfView::setPresentation(bool on)
 {
     m_presenting = on;
+    m_presentingSince.start();
     if (on) { clearSyncMark(); m_pendingSync.reset(); }
     setVerticalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
     setHorizontalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
@@ -443,7 +473,7 @@ void PdfView::paintEvent(QPaintEvent *)
             for (int x = startX; x < endX; x += step)
             {
                 Tile tile{m_generation, number, dpi1000,
-                    QRect(x, y, std::min(step, maxWidth - x), std::min(step, maxHeight - y))};
+                    QRect(x, y, std::min(step, maxWidth - x), std::min(step, maxHeight - y)), m_dark && !m_presenting};
                 auto *image = m_cache.object(tile.key());
                 if (!image)
                 {
@@ -465,7 +495,7 @@ void PdfView::paintEvent(QPaintEvent *)
         if (page.top() > visible.bottom()) break;
         if (!page.intersects(visible)) continue;
         QRectF onScreen = page.translated(-scroll);
-        painter.fillRect(onScreen, Qt::white);
+        painter.fillRect(onScreen, m_dark && !m_presenting ? QColor(darkPaper, darkPaper, darkPaper) : QColor(Qt::white));
         if (m_failedPages.contains(number))
         {
             painter.setPen(themeColor("#555555"));
@@ -480,13 +510,6 @@ void PdfView::paintEvent(QPaintEvent *)
         {
             drawTiles(number, onScreen, m_previousDpi1000, false);
             drawTiles(number, onScreen, m_dpi1000, false);
-        }
-        if (m_dark && !m_presenting)
-        {
-            // |page - 226| turns white into a dark grey and black into light grey; images are inverted too.
-            painter.setCompositionMode(QPainter::CompositionMode_Difference);
-            painter.fillRect(onScreen, QColor(226, 226, 226));
-            painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         }
         if (number == m_selectionPage && m_selectionFrom >= 0 && m_selectionTo >= 0)
             if (auto *text = m_text.object(number))
@@ -592,17 +615,52 @@ void PdfView::wheelEvent(QWheelEvent *event)
     else QAbstractScrollArea::wheelEvent(event);
 }
 
-// The same document at another size: what was at the top of the view stays there.
-void PdfView::relayout()
+PdfView::Place PdfView::place() const
 {
     const int top = verticalScrollBar()->value();
     int page = 0;
     while (page < m_pages.size() && m_pages[page].bottom() <= top) ++page;
-    const double share = page < m_pages.size() ? (top - m_pages[page].top()) / m_pages[page].height() : 0;
-    layoutPages();
-    if (m_presenting || page >= m_pages.size()) return;
-    if (top > 0) verticalScrollBar()->setValue(qRound(m_pages[page].top() + share * m_pages[page].height()));
+    return {page, page < m_pages.size() ? (top - m_pages[page].top()) / m_pages[page].height() : 0};
+}
+
+void PdfView::setPlace(const Place &place)
+{
+    if (m_presenting || place.page >= m_pages.size()) return;
+    m_smooth->stop();
+    if (place.page > 0 || place.share > 0) verticalScrollBar()->setValue(qRound(m_pages[place.page].top() + place.share * m_pages[place.page].height()));
     emit pageChanged(currentPage());
+}
+
+// The same document at another size: what was at the top of the view stays there.
+void PdfView::relayout()
+{
+    const Place top = place();
+    layoutPages();
+    setPlace(top);
+}
+
+void PdfView::markPlace()
+{
+    if (!m_pages.isEmpty()) m_back << place();
+    if (m_back.size() > 50) m_back.removeFirst();
+}
+
+bool PdfView::goBack()
+{
+    if (m_back.isEmpty()) return false;
+    const Place last = m_back.takeLast();
+    if (last.page == 0 && last.share <= 0) verticalScrollBar()->setValue(0);
+    setPlace(last);
+    return true;
+}
+
+void PdfView::setDarkPages(bool on)
+{
+    if (m_dark == on) return;
+    m_dark = on;
+    m_cache.clear();
+    m_pending.clear();
+    viewport()->update();
 }
 
 void PdfView::setZoom(double zoom)
@@ -831,13 +889,18 @@ void PdfView::copySelection() const
 void PdfView::followLink(const PdfLink &link)
 {
     if (!link.url.isEmpty()) QDesktopServices::openUrl(QUrl(link.url));
-    else syncTo(link.page, link.top);
+    else { markPlace(); syncTo(link.page, link.top); }
 }
 
 void PdfView::mousePressEvent(QMouseEvent *event)
 {
     setFocus();
-    if (m_presenting && event->button() == Qt::LeftButton) { showSlide(m_slide + 1); return; }
+    if (m_presenting && event->button() == Qt::LeftButton)
+    {
+        // The second half of a double-click on Present is not a step.
+        if (m_presentingSince.elapsed() > QApplication::doubleClickInterval()) showSlide(m_slide + 1);
+        return;
+    }
     QPointF local;
     int page = pageAt(event->position(), &local);
     if (event->button() != Qt::LeftButton || page < 0) return QAbstractScrollArea::mousePressEvent(event);
@@ -934,16 +997,24 @@ void PdfView::contextMenuEvent(QContextMenuEvent *event)
         menu.addAction("End presentation\tEsc", this, &QWidget::close);
         menu.addSeparator();
     }
-    auto *jump = menu.addAction("Jump to Source\tCtrl+Click", this, [this, page, local] { requestSource(page, local); });
+    auto *jump = menu.addAction("Jump to source\tCtrl+Click", this, [this, page, local] { requestSource(page, local); });
     jump->setEnabled(page >= 0);
     auto *copy = menu.addAction("Copy", this, &PdfView::copySelection);
     copy->setShortcut(QKeySequence::Copy);
     copy->setEnabled(!selectedText().isEmpty());
     menu.addSeparator();
-    menu.addAction("Zoom In", this, [this] { setZoom(m_zoom * 1.25); });
-    menu.addAction("Zoom Out", this, [this] { setZoom(m_zoom / 1.25); });
-    menu.addAction("Fit Width", this, &PdfView::fitWidth)->setShortcut(QKeySequence("Ctrl+0"));
-    menu.addSeparator();
-    menu.addAction("Open in External Viewer", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); })->setEnabled(!m_path.isEmpty());
+    if (!m_presenting)
+    {
+        menu.addAction("Back\tAlt+Left", this, &PdfView::goBack)->setEnabled(!m_back.isEmpty());
+        menu.addSeparator();
+        const bool shown = !m_pages.isEmpty();
+        menu.addAction("Zoom in", this, [this] { setZoom(m_zoom * 1.25); })->setEnabled(shown);
+        menu.addAction("Zoom out", this, [this] { setZoom(m_zoom / 1.25); })->setEnabled(shown);
+        auto *fit = menu.addAction("Fit width", this, &PdfView::fitWidth);
+        fit->setShortcut(QKeySequence("Ctrl+0"));
+        fit->setEnabled(shown);
+        menu.addSeparator();
+    }
+    menu.addAction("Open in external viewer", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); })->setEnabled(!m_path.isEmpty());
     menu.exec(event->globalPos());
 }

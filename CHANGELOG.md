@@ -48,6 +48,11 @@
 - Opening the find row or the bottom panel in a small window no longer moves the PDF.
 - The filter in Problems stays on after a rebuild, and is off while the panel is too narrow to show it.
 - A click on the **⋯** of a folded line unfolds it. A right-click beside the text no longer folds.
+- Dark PDF pages keep the colours of figures: red stays red and blue stays blue.
+- A PDF opens again at the page where you left it. Alt+Left in the PDF goes back after a link or a
+  page number.
+- The PDF page box takes the whole number: type it and press Enter, or Escape to stay.
+- The second half of a double-click on Present no longer skips a slide.
 
 ## 0.10.1 — 2026-12-25
 

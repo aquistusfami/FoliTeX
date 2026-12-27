@@ -96,7 +96,7 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
   yellow squiggles with the message on hover, and the footer counts them.
 - PDF viewer: continuous pages, text search (Ctrl+F in the PDF), select and copy text,
   clickable links, zoom, page jump, automatic reload after each build, right-click menu
-  with Jump to Source. On beamer slides Jump to Source lands on the clicked word.
+  with Jump to source. On beamer slides Jump to source lands on the clicked word.
 - Present the PDF full screen (Shift+F5) from the page in view: arrows, Space, clicks or
   the wheel change slides; Esc or right-click → End presentation ends.
 - The bar above the PDF names the file. A document of another project that has no PDF yet
@@ -216,7 +216,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S / Ctrl+W | New / open / save / save as / close |
 | Ctrl+Alt+O | Open a workspace folder |
 | Ctrl+K or Ctrl+Shift+P / Ctrl+P | Command palette (every menu command) / quick open (files and sections) |
-| Alt+Left / Alt+Right | Go back / forward through earlier cursor positions |
+| Alt+Left / Alt+Right | Go back / forward through earlier cursor positions; in the PDF, Alt+Left goes back after a link or a page number |
 | Ctrl+Alt+Z | Distraction-free mode: only the editor (press again to restore) |
 | Ctrl+PgDown / Ctrl+PgUp | Next / previous tab |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom the PDF in / out / fit width |
@@ -227,8 +227,8 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | View → Menu bar, or Alt | Show the menus as a row; a lone Alt shows it until an item is used |
 
 In the PDF, drag to select text, double-click to select a word, Ctrl+C to copy and
-click links to follow them. Right-click for Jump to Source, Copy, zoom and Open in
-External Viewer.
+click links to follow them. Right-click for Jump to source, Copy, Back, zoom and Open in
+external viewer. Type a page number in the PDF bar and press Enter to go there.
 
 ## Status and limitations
 

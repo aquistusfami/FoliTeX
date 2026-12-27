@@ -943,7 +943,7 @@ Window::Window() : m_runner(this)
     add("Command palette…", QKeySequence("Ctrl+K"), [this] { showPalette(false); })->setShortcuts({QKeySequence("Ctrl+K"), QKeySequence("Ctrl+Shift+P")});
     add("Quick open…", QKeySequence("Ctrl+P"), [this] { showPalette(true); });
     menu->addSeparator();
-    add("Go back", QKeySequence("Alt+Left"), [this] { navigate(false); });
+    add("Go back", QKeySequence("Alt+Left"), [this] { if (!m_pdf->hasFocus() || !m_pdf->goBack()) navigate(false); });
     add("Go forward", QKeySequence("Alt+Right"), [this] { navigate(true); });
     add("Next tab", QKeySequence("Ctrl+PgDown"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count()); });
     add("Previous tab", QKeySequence("Ctrl+PgUp"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count()); });
@@ -1114,13 +1114,14 @@ Window::Window() : m_runner(this)
     m_engine = new QComboBox;
     m_engine->addItems({"pdfLaTeX", "LuaLaTeX", "XeLaTeX"});
     m_engine->setToolTip("TeX engine");
-    m_page = new QSpinBox;
+    m_page = new NumberBox(m_pdf);
     m_page->setRange(1, 1);
     m_page->setFixedWidth(26);
     m_page->setAccessibleName("PDF page");
+    m_page->setObjectName("pageBox");
     m_page->setAlignment(Qt::AlignRight);
     m_page->setToolTip("Page · type a number to go there");
-    connect(m_page, qOverload<int>(&QSpinBox::valueChanged), this, [this](int page) { m_pdf->goToPage(page); });
+    connect(m_page, qOverload<int>(&QSpinBox::valueChanged), this, [this](int page) { m_pdf->markPlace(); m_pdf->goToPage(page); });
     m_pageCount = new QLabel("/ 0");
     auto *pdfBar = m_pdfBar = new QWidget;
     pdfBar->setObjectName("pdfBar");
@@ -1148,11 +1149,10 @@ Window::Window() : m_runner(this)
     auto *zoomOut = pdfButton("minus", "Zoom out · Ctrl+-", [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
     // 100% is actual size at 96 dpi: a PDF point is 96/72 logical pixels, so percent = scale * 75.
     // Typing a percentage zooms to it; "–" until a document has a scale.
-    m_zoomBox = new QSpinBox;
+    m_zoomBox = new NumberBox(m_pdf);
     m_zoomBox->setRange(9, 600);
     m_zoomBox->setSpecialValueText("–");
     m_zoomBox->setSuffix("%");
-    m_zoomBox->setKeyboardTracking(false);
     m_zoomBox->setFixedWidth(52);
     m_zoomBox->setAlignment(Qt::AlignCenter);
     m_zoomBox->setToolTip("Zoom · type a value (100% = actual size)");
@@ -1172,7 +1172,7 @@ Window::Window() : m_runner(this)
     setGlyph(m_darkButton, "circle_lefthalf_fill", 18);
     m_darkButton->setCheckable(true);
     m_darkButton->setAccessibleName("Dark PDF pages");
-    m_darkButton->setToolTip("Dark PDF pages (images are inverted too)");
+    m_darkButton->setToolTip("Dark PDF pages");
     connect(m_darkButton, &QToolButton::toggled, this, [this](bool on) { m_pdf->setDarkPages(on); });
     m_zoomPill = capsule({zoomOut, m_zoomBox, zoomIn});
     pdfBarLayout->addWidget(m_zoomPill);
@@ -1211,6 +1211,8 @@ Window::Window() : m_runner(this)
     { QFont underlined = m_pdfWord->font(); underlined.setUnderline(true); m_pdfWord->setFont(underlined); }
     for (auto *button : {m_pdfCase, m_pdfWord}) { button->setCheckable(true); button->setAccessibleName(button->toolTip()); }
     m_pdfMatches = new QLabel;
+    m_pdfMatches->setMinimumWidth(m_pdfMatches->fontMetrics().horizontalAdvance("00 of 000") + 14); // the buttons keep their place
+    connect(m_pdfFind, &QLineEdit::textEdited, this, [this] { m_pdf->clearSearch(); m_pdfMatches->clear(); }); // the count was for other words
     auto pdfFind = [this](bool backwards) { findInPdf(backwards); };
     connect(m_pdfFind, &QLineEdit::returnPressed, this, [pdfFind] { pdfFind(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier); });
     connect(pdfPrevious, &QToolButton::clicked, this, [pdfFind] { pdfFind(true); });
