@@ -32,9 +32,18 @@
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
 - Fix one undo after pasting whole lines also taking back the edit before it, with word wrap on.
 - Typing aids for LaTeX: closing halves for `$`, `\(`, `\[` and `\left(`; `\end{…}` on Enter; Tab and
-  Shift+Tab between table cells and to nest list items; Shift+Enter for the next row or item.
+  Shift+Tab between table cells and to nest list items; Enter for the next item, Shift+Enter for the
+  next row.
 - New table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
 - Paste or drop a picture to add it to the project with a figure around it.
+- **Insert → Picture…** chooses the file, and a picture can be dragged from Files into the text.
+- **Save PDF as…** in the File menu and the PDF's right-click menu.
+- Say when pasted text holds a `%` that would hide the rest of the line in the PDF.
+- `\end{…}` typed by hand replaces the one Enter had already written.
+- `\cite` also suggests the `\bibitem` keys of the document.
+- After a failed build F8 goes to the first error, not to an earlier warning.
+- Zooming the PDF keeps the middle of the page in the middle.
+- The Vietnamese article template builds without a warning.
 - Suggest file names in `\includegraphics`, `\input` and `\addbibresource`. Suggestions come from the
   current project only, and no longer appear on Shift or the arrow keys or swallow Enter.
 - Wrap the selection in an environment, change an environment's name at both ends, and move,

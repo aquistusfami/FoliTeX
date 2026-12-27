@@ -22,13 +22,14 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
 - Enter after `\begin{…}` writes the missing `\end{…}`. Ctrl+E with text selected wraps it in an
   environment (selected lines become the items of a list), and Insert → Change environment…
   renames both ends at once.
-- Lists: Shift+Enter starts the next `\item`; on an empty item it leaves the list. Tab moves an
+- Lists: Enter at the end of an item starts the next `\item`; on an empty item it leaves the
+  list. Shift+Enter there breaks the line; on later lines of an item it starts the next one. Tab moves an
   item into a list under the one above, Shift+Tab moves it back out.
 - Tables, matrices and `align`: Shift+Enter ends the row and starts the next one, Tab and
   Shift+Tab go from cell to cell, Ctrl+Shift+J lines the columns up. Ctrl+T starts a new table.
 - Ctrl+Shift+V pastes as LaTeX: spreadsheet or CSV cells become a table, and in other text
   characters such as `%`, `&` and `_` are escaped.
-- Paste or drop a picture to add it to the project's `figures/` folder with a `figure` around it.
+- Paste or drop a picture, or use Insert → Picture…, to add it to the project's `figures/` folder with a `figure` around it.
   `\includegraphics{`, `\input{` and `\addbibresource{` suggest the project's files.
 - F12 opens the definition of the label, citation, command, theorem environment or `\input` file
   under the cursor.
@@ -97,6 +98,7 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
 - PDF viewer: continuous pages, text search (Ctrl+F in the PDF), select and copy text,
   clickable links, zoom, page jump, automatic reload after each build, right-click menu
   with Jump to source. On beamer slides Jump to source lands on the clicked word.
+- File → Save PDF as… copies the PDF out of the build folder, to send or print.
 - Present the PDF full screen (Shift+F5) from the page in view: arrows, Space, clicks or
   the wheel change slides; Esc or right-click → End presentation ends.
 - The bar above the PDF names the file. A document of another project that has no PDF yet
@@ -192,7 +194,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Alt+Shift+F / Alt+Shift+D / Ctrl+Shift+Q | `\frac{}{}` / `\dfrac{}{}` / `\sqrt{}` |
 | Ctrl+Shift+L / Ctrl+Shift+R | `\left` / `\right` |
 | Ctrl+Shift+I / Ctrl+E | `\item` / insert an environment, or wrap the selection in one |
-| Shift+Enter | Next `\item`, or next row of a table or matrix |
+| Enter / Shift+Enter | At the end of an `\item`: next item / new line. Shift+Enter in a table or matrix: next row |
 | Alt+Return | Close the last open environment or brace |
 | Tab / Shift+Tab | Next / previous table cell; nest / unnest a list item; indent / outdent the selected lines |
 | Ctrl+T / Ctrl+Shift+J | New table / align its columns |

@@ -754,6 +754,7 @@ Window::Window() : m_runner(this)
         if (save(currentEditor()) && m_buildOnSaveAction->isChecked() && !m_runner.running()) build();
     });
     add("Save as…", QKeySequence::SaveAs, [this] { save(currentEditor(), true); });
+    add("Save PDF as…", {}, [this] { savePdf(); });
     add("Create checkpoint", QKeySequence("Ctrl+Alt+S"), [this]
     {
         auto *e = currentEditor();
@@ -867,6 +868,15 @@ Window::Window() : m_runner(this)
         auto *editor = currentEditor();
         if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text())) m_status->setText("Copy text or spreadsheet cells first");
     });
+    addTyping("Picture…", {}, [this]
+    {
+        auto *editor = currentEditor();
+        if (!editor || editor->typst()) return;
+        const QString path = editor->property("path").toString();
+        const QStringList chosen = QFileDialog::getOpenFileNames(this, "Insert picture", path.isEmpty() ? m_workspace : QFileInfo(path).absolutePath(),
+            "Pictures (*.png *.jpg *.jpeg *.pdf *.eps)");
+        if (!chosen.isEmpty()) editor->insertFiles(chosen);
+    });
     add("Figure", QKeySequence(), insert("\\begin{figure}[ht]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{\u2022}\n    \\caption{\u2022}\n    \\label{fig:\u2022}\n\\end{figure}"));
     menu = insertMenu->addMenu("Table");
     addTyping("New table…", QKeySequence("Ctrl+T"), [this] { insertTable(); });
@@ -922,7 +932,13 @@ Window::Window() : m_runner(this)
         if (m_pdf->viewCentre(page, point)) inverseSync(page, point.x(), point.y(), {}, -1);
     });
     menu->addSeparator();
-    add("Next problem", QKeySequence("F8"), [this] { if (!m_problems.isEmpty()) goToProblem((m_problemIndex + 1) % m_problems.size()); });
+    add("Next problem", QKeySequence("F8"), [this] { if (m_problems.isEmpty()) return;
+        int next = (m_problemIndex + 1) % m_problems.size();
+        // After a failed build the first press goes to what stopped it, not to an earlier warning.
+        if (m_problemIndex < 0)
+            for (int i = 0; i < m_problems.size(); ++i) if (m_problems[i].error) { next = i; break; }
+        goToProblem(next);
+    });
     add("Previous problem", QKeySequence("Shift+F8"), [this]
     {
         if (!m_problems.isEmpty()) goToProblem((m_problemIndex - 1 + m_problems.size()) % m_problems.size());
@@ -1088,6 +1104,7 @@ Window::Window() : m_runner(this)
     m_build->setAccessibleName("Build");
     connect(m_build, &QPushButton::clicked, this, &Window::build);
     m_pdf = new PdfView;
+    connect(m_pdf, &PdfView::saveRequested, this, [this] { savePdf(); });
     m_status = new ElidedLabel(Qt::ElideRight);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     // Problem counters: shown once there is something to count, click to open Problems.
@@ -1501,6 +1518,8 @@ Window::Window() : m_runner(this)
     m_files->setIconSize(QSize(17, 17));
     m_files->setModel(m_fileModel);
     m_files->setHeaderHidden(true);
+    m_files->setDragEnabled(true); // a picture dropped on the text becomes a figure
+    m_files->setDragDropMode(QAbstractItemView::DragOnly);
     for (int column = 1; column < m_fileModel->columnCount(); ++column) m_files->hideColumn(column);
     m_files->setIndentation(16);
     m_files->setFrameShape(QFrame::NoFrame);
@@ -2689,6 +2708,28 @@ void Window::keepStatus(const QString &text)
     m_status->setText(text);
 }
 
+// The build keeps its PDF in a hidden folder; this is the copy to send or print.
+void Window::savePdf(QString target)
+{
+    const QString source = m_pdf->path();
+    if (source.isEmpty()) { keepStatus("No PDF yet · F5 builds it"); return; }
+    const QString root = source.contains("/.folitex-build/") ? source.section("/.folitex-build/", 0, 0) : QFileInfo(source).absolutePath();
+    if (target.isEmpty()) target = QFileDialog::getSaveFileName(this, "Save PDF as", root + '/' + QFileInfo(source).fileName(), "PDF (*.pdf)");
+    if (target.isEmpty()) return;
+    if (QFileInfo(target).suffix().isEmpty())
+    {
+        target += ".pdf";
+        // The dialog asked about the name without the ending.
+        if (QFileInfo::exists(target)) { keepStatus(QFileInfo(target).fileName() + " already exists · Choose another name"); return; }
+    }
+    if (QFileInfo(target) == QFileInfo(source)) { keepStatus("That is the PDF itself · Choose another name"); return; }
+    QFile in(source);
+    QSaveFile out(target);
+    const QByteArray bytes = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+    const bool saved = !bytes.isEmpty() && out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
+    keepStatus(saved ? "PDF saved as " + QFileInfo(target).fileName() : "Could not save the PDF: " + (out.errorString().isEmpty() ? in.errorString() : out.errorString()));
+}
+
 void Window::setTabTitle(Editor *editor)
 {
     QString path = editor->property("path").toString();
@@ -2794,7 +2835,7 @@ QList<QPair<QString, QString>> Window::builtinTemplates()
         {"Article", "\\documentclass[11pt,a4paper]{article}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath,amssymb}\n"
             "\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{\u2022}\n\\author{\u2022}\n\\date{\\today}\n\n"
             "\\begin{document}\n\\maketitle\n\n\\section{\u2022}\n\u2022\n\n\\end{document}\n"},
-        {"Article (Vietnamese)", "\\documentclass[12pt,a4paper]{article}\n\\usepackage[T5]{fontenc}\n\\usepackage[vietnamese]{babel}\n"
+        {"Article (Vietnamese)", "\\documentclass[12pt,a4paper]{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T5]{fontenc}\n\\usepackage[vietnamese]{babel}\n"
             "\\usepackage{amsmath,amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{\u2022}\n\\author{\u2022}\n"
             "\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\\section{\u2022}\n\u2022\n\n\\end{document}\n"},
         {"Report", "\\documentclass[12pt,a4paper]{report}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath,amssymb}\n"

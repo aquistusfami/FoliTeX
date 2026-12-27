@@ -107,7 +107,8 @@ public:
     void insertTable(int rows, int columns, bool caption);
     static QList<QStringList> cellsOf(const QString &text); // of copied spreadsheet or CSV text; empty unless it has columns
     bool insertCells(const QList<QStringList> &rows);
-    bool pasteAsLatex(const QString &text); // cells as a table, other text with its special characters escaped
+    bool pasteAsLatex(const QString &text);
+    void insertFiles(const QStringList &paths); // pictures as figures, other files in tabs // cells as a table, other text with its special characters escaped
     bool alignColumns(); // pads the cells of the table around the cursor
     static QStringList environmentNames(); // the usual ones, to choose from
     QString environmentName() const; // the one around the cursor, or empty
@@ -194,6 +195,8 @@ private:
     static QString environmentSkeleton(const QString &name);
     static QString figure(const QString &path);
     void insertFigure(const QString &path);
+    bool atItemEnd() const;
+    void dropSecondEnd();
     QStringList projectFiles(const QString &command) const;
     std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();

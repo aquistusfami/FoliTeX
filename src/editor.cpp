@@ -1284,6 +1284,13 @@ void Editor::updateCompletion(bool request)
                     files << QDir::cleanPath(info.absoluteFilePath());
         files.removeDuplicates();
         for (const auto &entry : bibEntries(files, editors)) words << entry.key;
+        QStringList texts;
+        for (const auto &root : roots())
+            for (const auto &source : projectRefs(root, editors).sources) texts << source.text;
+        if (property("path").toString().isEmpty()) texts << toPlainText();
+        static const QRegularExpression item(R"(\\bibitem\s*(?:\[[^\]]*\])?\{([^{},]+)\})");
+        for (const auto &text : texts)
+            for (auto it = item.globalMatch(maskedSource(text)); it.hasNext();) words << it.next().captured(1).trimmed();
     }
     else if ((match = file.match(before)).hasMatch())
     {
@@ -1394,6 +1401,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
         {
             moveCursor(QTextCursor::NextCharacter);
             m_completion->popup()->hide(); // its prefix ends before the bracket
+            if (typed == "}") dropSecondEnd();
             return;
         }
         // Brackets auto-close unless escaped (\{) or typed directly before a word.
@@ -1426,8 +1434,11 @@ void Editor::keyPressEvent(QKeyEvent *event)
         updateCompletion(false);
         return;
     }
-    // Shift+Enter continues a list: a new \item (or \task) at the indentation of the item above.
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && event->modifiers() == Qt::ShiftModifier)
+    // At the end of an \item line Enter starts the next item, or leaves the list from an empty one, and
+    // Shift+Enter breaks the line. Everywhere else in a list it is the other way round.
+    const bool plainEnter = enter && !event->modifiers(), itemEnd = plainEnter || (enter && event->modifiers() == Qt::ShiftModifier) ? atItemEnd() : false;
+    if (itemEnd && leaveList()) return;
+    if (itemEnd ? plainEnter : enter && event->modifiers() == Qt::ShiftModifier)
     {
         if (nextRow() || leaveList()) return;
         static const QRegularExpression item(R"(^(\s*)(\\(?:item|task))(?![A-Za-z]))");
@@ -1467,7 +1478,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
         m_completion->popup()->hide();
         return;
     }
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && !event->modifiers())
+    if (enter && (!event->modifiers() || itemEnd))
     {
         if (enterBlock()) return;
         QTextBlock startBlock = document()->findBlock(cursor.selectionStart());

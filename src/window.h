@@ -139,6 +139,7 @@ private:
     void updateTabHints();
     void setProblems(const QList<Problem> &problems, const QString &directory, bool success = true);
     void updatePanelActions();
+    void savePdf(QString target = {}); // asks for the name when there is none
     void filterProblems();
     void toggleMaximizePanel();
     void applyProblems(Editor *editor);

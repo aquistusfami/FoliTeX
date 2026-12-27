@@ -1028,6 +1028,22 @@ void Tests::projectWords()
     QCOMPARE(completer->completionCount(), 1);
     QCOMPARE(completer->currentCompletion(), "one");
     completer->popup()->hide();
+    // Works listed in the document itself, not only in a .bib file.
+    editor->insertPlainText("}\n\\bibitem[D]{deaton}\n% \\bibitem{no}\n\\cite{");
+    QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
+    QCOMPARE(completer->completionCount(), 1);
+    QCOMPARE(completer->currentCompletion(), "deaton");
+    completer->popup()->hide();
+    // Prose with a percent sign loses its end in the PDF: say so. LaTeX is left alone.
+    QSignalSpy notice(editor, &Editor::notice);
+    const auto paste = [&](const QString &text) { QApplication::clipboard()->setText(text); editor->paste(); return notice.takeFirst().value(0).toString(); };
+    QVERIFY(paste("Food took 35% of income").contains("Ctrl+Shift+V"));
+    for (const QString &text : {"a 35\\% share", "x = 3 % note \\foo", "35%"})
+    {
+        QApplication::clipboard()->setText(text);
+        editor->paste();
+        QVERIFY2(notice.isEmpty(), qPrintable(text));
+    }
     QVERIFY(window.openSource(dir.filePath("a/main.tex")));
     editor = window.currentEditor();
     QCOMPARE(at(4, 9), "part.tex:1");
@@ -1077,7 +1093,7 @@ void Tests::listsAndUndo()
 #define ROUND(...) if (const QString fault = check(__VA_ARGS__); !fault.isEmpty()) wrong << fault
     const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { return [&editor, k, m] { QTest::keyClick(&editor, k, m); }; };
     const auto type = [&](const QString &text) { return [&editor, text] { QTest::keyClicks(&editor, text); }; };
-    const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier);
+    const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier), enter = key(Qt::Key_Return);
 
     const QString nested = "\\begin{itemize}\n  \\item one\n    \\begin{itemize}\n      \\item tw|o\n    \\end{itemize}\n\\end{itemize}";
     const QString flat = "\\begin{itemize}\n  \\item one\n  \\item tw|o\n\\end{itemize}";
@@ -1094,8 +1110,12 @@ void Tests::listsAndUndo()
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item |\n    \\end{itemize}\n\\end{itemize}",
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item |\n\\end{itemize}", next);
     ROUND("empty item leaves the list", "  \\begin{itemize}\n    \\item a\n    \\item |\n  \\end{itemize}\nx", "  \\begin{itemize}\n    \\item a\n  \\end{itemize}\n  |\nx", next);
-    ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", next);
-    ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", next);
+    ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", enter);
+    ROUND("line in an item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |\n\\end{itemize}", next);
+    ROUND("next item after a second line", "\\begin{itemize}\n  \\item a\n  b|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  b\n  \\item |\n\\end{itemize}", next);
+    ROUND("break an item", "\\begin{itemize}\n  \\item a|b\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |b\n\\end{itemize}", enter);
+    ROUND("Enter leaves the list", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n\\end{itemize}\n|", enter);
+    ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", enter);
     // Tab in the other environments: spaces up to the next column, whole selected lines, cells.
     ROUND("text in a centre", "\\begin{center}\n|x\n\\end{center}", "\\begin{center}\n    |x\n\\end{center}", tab);
     ROUND("selected items", "\\begin{itemize}\n|\\item a\n\\item b|\n\\end{itemize}", "\\begin{itemize}\n    \\item a\n    \\item b\n\\end{itemize}", tab);
@@ -1133,11 +1153,14 @@ void Tests::listsAndUndo()
         QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
         QTest::keyClick(completer->popup(), Qt::Key_Return);
     });
+    // \\end typed by hand over the one Enter wrote.
+    ROUND("second end", "\\begin{abstract}\n    x\n|\n\\end{abstract}\ny", "\\begin{abstract}\n    x\n\\end{abstract}|\ny", type("\\end{abstract}"), 0);
+    ROUND("end of the inner list", "\\begin{a}\n\\begin{a}\n|\n\\end{a}", "\\begin{a}\n\\begin{a}\n\\end{a}|\n\\end{a}", type("\\end{a}"), 0);
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n\n")));
     // Typed text comes back word by word or whole, but always to the same text.
     ROUND("several", "|", "\\begin{itemize}\n    \\item a\n    \\item b|\n\\end{itemize}", [&]
     {
-        type("\\begin{itemize}")(); completer->popup()->hide(); key(Qt::Key_Return)(); type("a")(); next(); type("b")();
+        type("\\begin{itemize}")(); completer->popup()->hide(); enter(); type("a")(); enter(); type("b")();
     }, 0);
     while (editor.document()->isUndoAvailable()) editor.undoText();
     QCOMPARE(editor.toPlainText(), "");
@@ -1842,10 +1865,7 @@ void Tests::buildProblems()
     for (QTreeWidgetItemIterator it(view); *it; ++it) shown += (*it)->parent() && !(*it)->isHidden();
     QCOMPARE(shown, 1);
     filter->clear();
-    next->trigger(); // the first problem: main.tex line 4 (warnings and errors keep log order)
-    QCOMPARE(window.currentEditor()->property("path").toString(), QFileInfo(main).absoluteFilePath());
-    QCOMPARE(window.currentEditor()->lineNumber(), 4);
-    next->trigger();
+    next->trigger(); // the first error, not the warning about main.tex line 4 before it
     QCOMPARE(QFileInfo(window.currentEditor()->property("path").toString()), QFileInfo(results));
     QCOMPARE(window.currentEditor()->lineNumber(), 2);
     auto squiggles = window.currentEditor()->extraSelections();
@@ -1853,6 +1873,10 @@ void Tests::buildProblems()
     {
         return s.format.underlineStyle() == QTextCharFormat::WaveUnderline && s.cursor.block().blockNumber() == 1;
     }));
+    // From there in log order, round to the warnings.
+    for (int i = 1; i < window.m_problems.size(); ++i) next->trigger();
+    QCOMPARE(window.currentEditor()->property("path").toString(), QFileInfo(main).absoluteFilePath());
+    QCOMPARE(window.currentEditor()->lineNumber(), 4);
 }
 
 void Tests::menuBarToggle()
@@ -2911,6 +2935,20 @@ void Tests::readingPdf()
         QTest::qWait(20);
         QCOMPARE(viewer->currentPage(), 17);
     }
+
+    // Zooming keeps the middle of the page in the middle.
+    viewer->setZoom(2);
+    auto *across = viewer->horizontalScrollBar();
+    QVERIFY(across->maximum() > 0);
+    QVERIFY(std::abs(across->value() - across->maximum() / 2) <= 1);
+    viewer->fitWidth();
+    QCOMPARE(viewer->currentPage(), 17);
+    // A copy of the PDF where the user wants it.
+    const QString copy = dir.filePath("handed-in.pdf");
+    window.savePdf(copy);
+    QFile first(longer), second(copy);
+    QVERIFY(first.open(QIODevice::ReadOnly) && second.open(QIODevice::ReadOnly));
+    QCOMPARE(second.readAll(), first.readAll());
 
     // The page box: the whole number, on Enter; too large means the last page; Escape means no.
     auto *box = window.findChild<QSpinBox *>("pageBox");

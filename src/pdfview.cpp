@@ -635,7 +635,11 @@ void PdfView::setPlace(const Place &place)
 void PdfView::relayout()
 {
     const Place top = place();
+    auto *bar = horizontalScrollBar();
+    const auto width = [bar] { return bar->maximum() + bar->pageStep(); };
+    const double middle = width() > 0 ? (bar->value() + bar->pageStep() / 2.0) / width() : 0.5;
     layoutPages();
+    bar->setValue(qRound(middle * width() - bar->pageStep() / 2.0)); // zooming keeps the middle in the middle
     setPlace(top);
 }
 
@@ -1015,6 +1019,7 @@ void PdfView::contextMenuEvent(QContextMenuEvent *event)
         fit->setEnabled(shown);
         menu.addSeparator();
     }
+    menu.addAction("Save PDF as…", this, &PdfView::saveRequested)->setEnabled(!m_pages.isEmpty());
     menu.addAction("Open in external viewer", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); })->setEnabled(!m_path.isEmpty());
     menu.exec(event->globalPos());
 }

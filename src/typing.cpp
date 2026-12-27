@@ -401,6 +401,30 @@ bool Editor::leaveList()
     return true;
 }
 
+bool Editor::atItemEnd() const
+{
+    Item item;
+    const auto cursor = textCursor();
+    return !cursor.hasSelection() && cursor.block().text().mid(cursor.positionInBlock()).trimmed().isEmpty() && itemAtCursor(item);
+}
+
+// \end{…} typed by hand although Enter had already written it below: the one below goes.
+void Editor::dropSecondEnd()
+{
+    static const QRegularExpression end(R"(^\s*\\end\{([^{}]+)\}\s*$)");
+    auto cursor = textCursor();
+    const auto match = end.match(cursor.block().text());
+    auto below = cursor.block().next();
+    while (below.isValid() && below.text().trimmed().isEmpty()) below = below.next();
+    if (typst() || !match.hasMatch() || !below.isValid() || below.text().trimmed() != match.captured().trimmed() || rawText(cursor.block())) return;
+    const QString source = maskedSource(toPlainText()), name = match.captured(1) + '}';
+    if (source.count("\\begin{" + name) >= source.count("\\end{" + name)) return;
+    cursor.movePosition(QTextCursor::EndOfBlock);
+    cursor.setPosition(below.position() + below.length() - 1, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
+}
+
 // Tab and Shift+Tab between the cells of a row, then on to the next or previous row.
 bool Editor::jumpCell(int step)
 {
@@ -767,6 +791,15 @@ void Editor::insertFigure(const QString &path)
     insertTemplate("\\begin{figure}[ht]\n" + figure(path) + "\n\\end{figure}");
 }
 
+void Editor::insertFiles(const QStringList &paths)
+{
+    QMimeData data;
+    QList<QUrl> urls;
+    for (const QString &path : paths) urls << QUrl::fromLocalFile(path);
+    data.setUrls(urls);
+    insertFromMimeData(&data);
+}
+
 bool Editor::canInsertFromMimeData(const QMimeData *source) const
 {
     return source->hasImage() || source->hasUrls() || QTextEdit::canInsertFromMimeData(source);
@@ -779,7 +812,15 @@ void Editor::insertFromMimeData(const QMimeData *source)
     for (const QUrl &url : source->urls())
         if (url.isLocalFile()) files << url.toLocalFile();
     const bool image = files.isEmpty() && source->hasImage() && !source->hasText();
-    if ((files.isEmpty() && !image) || typst()) { QTextEdit::insertFromMimeData(source); return; }
+    if ((files.isEmpty() && !image) || typst())
+    {
+        QTextEdit::insertFromMimeData(source);
+        // Prose with "35% of": all after the sign is a comment, and the PDF would lose it without a word.
+        static const QRegularExpression percent(R"(\d\s?%[^\S\n]*[^\s%])");
+        if (!typst() && !source->text().contains('\\') && percent.match(source->text()).hasMatch() && !rawText(textCursor().block()))
+            emit notice("Text after % will not print · Undo, then Ctrl+Shift+V");
+        return;
+    }
 
     const QString path = property("path").toString();
     const QDir base = QFileInfo(path.isEmpty() ? QString() : BuildRunner::rootFile(path)).absoluteDir();

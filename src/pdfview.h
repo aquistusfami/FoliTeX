@@ -116,6 +116,7 @@ public:
     int matchCount() const { return m_matches.size(); }
     int currentMatch() const { return m_match; }
 signals:
+    void saveRequested();
     void loadRequested(QString path, int generation);
     void tileRequested(Tile tile);
     void textRequested(int generation, int page);
