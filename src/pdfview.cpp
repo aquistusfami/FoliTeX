@@ -310,8 +310,11 @@ void PdfView::layoutPages()
     double largest = 1, tallest = 1;
     for (const auto &size : m_sizes) { largest = std::max(largest, size.width()); tallest = std::max(tallest, size.height()); }
     const int screen = std::max(1, viewport()->height());
+    // Fit to the width beside the scroll bar even while the bar is hidden. Otherwise a page that only just
+    // fits shows and hides the bar, and so changes its own size, for ever.
+    const int barWidth = verticalScrollBar()->isVisibleTo(this) ? 0 : verticalScrollBar()->sizeHint().width();
     m_scale = m_presenting ? std::min(viewport()->width() / largest, screen / tallest)
-                           : std::max(32, viewport()->width() - 48) / largest * m_zoom;
+                           : std::max(32, viewport()->width() - barWidth - 48) / largest * m_zoom;
     double dpr = devicePixelRatioF();
     m_renderDpr = renderDensity(viewport()->size(), dpr);
     double largestPage = 1;
@@ -537,7 +540,7 @@ void PdfView::nextTile()
 void PdfView::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
-    layoutPages();
+    relayout();
     m_trimTimer.start();
 }
 
@@ -571,14 +574,24 @@ void PdfView::wheelEvent(QWheelEvent *event)
     else QAbstractScrollArea::wheelEvent(event);
 }
 
+// The same document at another size: what was at the top of the view stays there.
+void PdfView::relayout()
+{
+    const int top = verticalScrollBar()->value();
+    int page = 0;
+    while (page < m_pages.size() && m_pages[page].bottom() <= top) ++page;
+    const double share = page < m_pages.size() ? (top - m_pages[page].top()) / m_pages[page].height() : 0;
+    layoutPages();
+    if (m_presenting || page >= m_pages.size()) return;
+    if (top > 0) verticalScrollBar()->setValue(qRound(m_pages[page].top() + share * m_pages[page].height()));
+    emit pageChanged(currentPage());
+}
+
 void PdfView::setZoom(double zoom)
 {
     m_smooth->stop();
-    double fraction = verticalScrollBar()->maximum() > 0
-        ? double(verticalScrollBar()->value()) / verticalScrollBar()->maximum() : 0;
     m_zoom = std::clamp(zoom, 0.25, 6.0);
-    layoutPages();
-    verticalScrollBar()->setValue(qRound(fraction * verticalScrollBar()->maximum()));
+    relayout();
 }
 
 void PdfView::fitWidth() { setZoom(1); }

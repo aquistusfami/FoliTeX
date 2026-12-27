@@ -137,6 +137,7 @@ private slots:
     void tileFinished(Tile tile, QImage image);
 private:
     void layoutPages();
+    void relayout();
     void resetDocument();
     void applyDpi();
     void nextTile();

@@ -117,6 +117,7 @@ private slots:
     void kineticScroll();
     void touchpadPixels();
     void wheelAnimation();
+    void pageThatJustFits();
     void tiledPdf();
     void navigationHistory();
     void quickOpenAndCommands();
@@ -2337,6 +2338,32 @@ void Tests::wheelAnimation()
     QTRY_COMPARE_WITH_TIMEOUT(bar->value(), 144, 600);
 }
 
+void Tests::pageThatJustFits()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("one.pdf");
+    {
+        QPdfWriter writer(path);
+        writer.setPageSize(QPageSize(QPageSize::A5));
+        QPainter(&writer).drawText(QPointF(600, 800), "One page");
+    }
+    PdfView viewer;
+    viewer.resize(560, 700);
+    viewer.show();
+    QSignalSpy loaded(&viewer, &PdfView::documentReady);
+    viewer.open(path);
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 5000);
+    int layouts = 0;
+    connect(viewer.verticalScrollBar(), &QScrollBar::rangeChanged, this, [&] { ++layouts; });
+    for (int height = 700; height <= 860; ++height)
+    {
+        layouts = 0;
+        viewer.resize(560, height);
+        for (int i = 0; i < 12; ++i) QCoreApplication::processEvents();
+        QVERIFY2(layouts < 6, qPrintable(QString("height %1: laid out %2 times").arg(height).arg(layouts)));
+    }
+}
+
 void Tests::tiledPdf()
 {
     QTemporaryDir dir;
@@ -2362,6 +2389,20 @@ void Tests::tiledPdf()
     QVERIFY(viewer.cacheKiB() <= 32 * 1024);
     viewer.goToPage(7);
     QCOMPARE(viewer.currentPage(), 7);
+    // Another width, or a while hidden, leaves the reader on the same page.
+    viewer.goToPage(5);
+    for (int width : {420, 900, 300, 700})
+    {
+        viewer.resize(width, 650);
+        QTRY_COMPARE(viewer.width(), width);
+        QCOMPARE(viewer.currentPage(), 5);
+    }
+    viewer.hide();
+    viewer.resize(500, 650);
+    viewer.show();
+    QTRY_COMPARE(viewer.currentPage(), 5);
+    viewer.resize(700, 650);
+    viewer.goToPage(7);
     for (double zoom : {0.5, 1.0, 2.0, 4.0})
     {
         viewer.setZoom(zoom);
