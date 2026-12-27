@@ -5,6 +5,9 @@
 #include <QTcpSocket>
 #include "palette.h"
 #include "agent.h"
+#ifdef FOLITEX_WINDOWS_TERMINAL
+#include "winterminal.h"
+#endif
 #ifdef FOLITEX_TERMINAL
 #include <qtermwidget.h>
 #endif
@@ -119,6 +122,7 @@ private slots:
     void panelMaximizeAndRestore();
     void agentPanel();
     void agentTerminal();
+    void windowsAgentTerminal();
     void darkPdfPages();
     void compilation();
     void buildBoundaryCases_data();
@@ -3400,6 +3404,43 @@ void Tests::agentPanel()
     QVERIFY(tinted());
     QTest::keyClick(editor, Qt::Key_Right);
     QVERIFY(!tinted());
+}
+
+void Tests::windowsAgentTerminal()
+{
+#ifndef FOLITEX_WINDOWS_TERMINAL
+    QSKIP("Windows embedded terminal is unavailable");
+#else
+    QTemporaryDir bin, project;
+    QVERIFY(bin.isValid());
+    QVERIFY(project.isValid());
+    write(bin.filePath("claude.cmd"), "@echo off\r\necho Terminal fixture ready\r\nset /p LINE=\r\n"
+        "if \"%LINE%\"==\"fixture input\" echo ok>terminal-result.txt\r\n");
+    const auto path = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+    qputenv("PATH", bin.path().toUtf8() + ';' + path);
+    AgentPanel panel([&] { return project.path(); });
+    panel.resize(800, 300);
+    panel.show();
+    const int index = panel.m_agents->findText("Claude Code");
+    QVERIFY(index >= 0);
+    panel.m_agents->setCurrentIndex(index);
+    panel.start();
+    QVERIFY(panel.running());
+    QPointer<WindowsTerminal> terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QVERIFY(terminal);
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    panel.send("fixture input");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(project.filePath("terminal-result.txt")), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!panel.running(), 5000);
+    panel.start();
+    terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    const QSignalSpy stopped(terminal, &WindowsTerminal::finished);
+    terminal->stop();
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 5000);
+    QVERIFY(!panel.running());
+#endif
 }
 
 void Tests::agentTerminal()

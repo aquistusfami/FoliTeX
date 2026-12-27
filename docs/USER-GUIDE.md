@@ -129,8 +129,10 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Right-click a build problem → **Fix with agent** sends the error, its location and the
   build command, like Overleaf's Error Assist; the agent's edits appear in the editor.
 - Open files are saved before a prompt is sent, so the agent reads what you see.
-- On Windows, an agent installed as a `.cmd` file (npm does this) starts without the
-  prompt; FoliTeX puts it on the clipboard for you to paste.
+- On Windows, **Start** opens the embedded Agent terminal in builds with libvterm.
+  **Stop** closes the session and its child processes. **Open in terminal** opens
+  a separate window. An agent installed as a `.cmd` file (npm does this) starts
+  without the prompt; FoliTeX puts it on the clipboard for you to paste.
 
 ### Workspace and interface
 
