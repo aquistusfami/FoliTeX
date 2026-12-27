@@ -5,6 +5,9 @@
 #include <QTcpSocket>
 #include "palette.h"
 #include "agent.h"
+#ifdef Q_OS_WIN
+#include "windowsupdate.h"
+#endif
 #ifdef FOLITEX_WINDOWS_TERMINAL
 #include "winterminal.h"
 #endif
@@ -123,6 +126,7 @@ private slots:
     void agentPanel();
     void agentTerminal();
     void windowsAgentTerminal();
+    void windowsPortableUpdate();
     void darkPdfPages();
     void compilation();
     void buildBoundaryCases_data();
@@ -3406,6 +3410,74 @@ void Tests::agentPanel()
     QVERIFY(!tinted());
 }
 
+void Tests::windowsPortableUpdate()
+{
+#ifndef Q_OS_WIN
+    QSKIP("Windows portable updater only");
+#else
+    const QByteArray json = R"({"tag_name":"v0.10.2","draft":false,"prerelease":false,"assets":[{
+      "name":"FoliTeX-0.10.2-windows-x64.zip",
+      "size":1024,
+      "browser_download_url":"https://github.com/aquistusfami/FoliTeX/releases/download/v0.10.2/FoliTeX-0.10.2-windows-x64.zip",
+      "digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]})";
+    using namespace WindowsUpdate;
+    QCOMPARE(parseRelease(json, "0.10.1").size, qint64(1024));
+    QCOMPARE(parseRelease(json, "0.10.2").size, qint64(0));
+    QCOMPARE(parseRelease(json, "0.11.0").size, qint64(0));
+    auto changed = json;
+    QCOMPARE(parseRelease(changed.replace("https://github.com/", "https://example.invalid/"), "0.10.1").size, qint64(0));
+    changed = json;
+    QCOMPARE(parseRelease(changed.replace("sha256:", "sha1:"), "0.10.1").size, qint64(0));
+    changed = json;
+    QCOMPARE(parseRelease(changed.replace("\"prerelease\":false", "\"prerelease\":true"), "0.10.1").size, qint64(0));
+    QVERIFY(downloadLocationAllowed(QUrl("https://release-assets.githubusercontent.com/file?test=1")));
+    QVERIFY(!downloadLocationAllowed(QUrl("http://release-assets.githubusercontent.com/file")));
+    QVERIFY(!downloadLocationAllowed(QUrl("https://release-assets.githubusercontent.com.example.invalid/file")));
+    QVERIFY(!downloadLocationAllowed(QUrl("https://user@release-assets.githubusercontent.com/file")));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QString stagingPath;
+    QCOMPARE(testSecureStaging(dir.path(), stagingPath), QString());
+    QVERIFY(!stagingPath.isEmpty());
+    QVERIFY(!QFileInfo::exists(stagingPath));
+    QVERIFY(!testSecureStaging(dir.filePath("nonexistent"), stagingPath).isEmpty());
+    const auto zip = dir.filePath("update.zip");
+    auto writeZip = [&](const QString &extra)
+    {
+        auto *archive = archive_write_new();
+        QCOMPARE(archive_write_set_format_zip(archive), ARCHIVE_OK);
+        QCOMPARE(archive_write_open_filename_w(archive, zip.toStdWString().c_str()), ARCHIVE_OK);
+        QList<QPair<QString, QByteArray>> files{
+            {"FoliTeX/folitex.exe", "fixture"},
+            {"FoliTeX/folitex-updater.exe", "fixture"},
+            {"FoliTeX/folitex-portable-files.txt", "FoliTeX Windows portable 1\nfolitex.exe\nfolitex-updater.exe\n"}
+        };
+        if (!extra.isEmpty()) files.append({extra, "unexpected"});
+        for (const auto &[path, contents] : files)
+        {
+            auto *entry = archive_entry_new();
+            archive_entry_set_pathname(entry, path.toUtf8());
+            archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_perm(entry, 0644);
+            archive_entry_set_size(entry, contents.size());
+            QCOMPARE(archive_write_header(archive, entry), ARCHIVE_OK);
+            QCOMPARE(archive_write_data(archive, contents.constData(), contents.size()), contents.size());
+            archive_entry_free(entry);
+        }
+        QCOMPARE(archive_write_free(archive), ARCHIVE_OK);
+    };
+    writeZip({});
+    QCOMPARE(stagePackage(zip, dir.filePath("good")), QString());
+    const QStringList bad = {"FoliTeX/../escaped", "FoliTeX/FOlITEX.exe", "FoliTeX/NUL.txt", "FoliTeX/doc.tex"};
+    for (qsizetype i = 0; i < bad.size(); ++i)
+    {
+        writeZip(bad[i]);
+        QVERIFY(!stagePackage(zip, dir.filePath("bad-" + QString::number(i))).isEmpty());
+    }
+    QVERIFY(!QFileInfo::exists(dir.filePath("escaped")));
+#endif
+}
 void Tests::windowsAgentTerminal()
 {
 #ifndef FOLITEX_WINDOWS_TERMINAL

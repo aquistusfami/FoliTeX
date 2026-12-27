@@ -222,3 +222,13 @@ Known limitations include the following.
   the editor keeps pixel-smooth scrolling (Qt `QTextEdit`).
 - Developed on Linux (Arch, Wayland); the automated tests run offscreen at 100 %,
   125 % and 200 % scale. Native Windows and macOS builds are experimental.
+
+### Updating the Windows portable app
+
+**Help → Check for updates** checks for a newer stable Windows x64 ZIP on GitHub Releases.
+When a release is available, choose **Update**, wait for the download and verification, then
+choose **Restart to update**. Save open edits if prompted. Use a dedicated writable folder on
+a local NTFS drive for the app and keep your projects elsewhere. The updater requires the
+parent folder to be writable only by your account and system administrators. The original package is kept in
+the adjacent update folder under `previous` after installation. Older portable builds without
+the updater need a one-time manual upgrade.
