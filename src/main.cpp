@@ -9,6 +9,9 @@
 #include <QPalette>
 #include <QIcon>
 #include <QSettings>
+#ifdef Q_OS_WIN
+#include "windowsupdate.h"
+#endif
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -243,6 +246,11 @@ int main(int argc, char **argv)
     if (parser.isSet(pdfOnly))
         for (auto *tabs : window.findChildren<QTabWidget *>()) tabs->hide();
     window.show();
+#ifdef Q_OS_WIN
+    if (!parser.isSet(quitAfter) && !parser.isSet(screenshot) && !parser.isSet(pdfOnly)
+        && !parser.isSet(buildOpt) && !parser.isSet(quitOnBuild))
+        WindowsUpdate::attach(window, window.helpMenu(), [&window](const QString &text) { window.notify(text); });
+#endif
     if (parser.isSet(quitOnBuild))
         QObject::connect(&window, &Window::buildFinished, [&app](bool ok) { app.exit(ok ? 0 : 1); });
     if (parser.isSet(buildOpt) || parser.isSet(quitOnBuild))

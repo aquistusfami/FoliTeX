@@ -222,3 +222,24 @@ Known limitations include the following.
   the editor keeps pixel-smooth scrolling (Qt `QTextEdit`).
 - Developed on Linux (Arch, Wayland); the automated tests run offscreen at 100 %,
   125 % and 200 % scale. Native Windows and macOS builds are experimental.
+
+### Updating the Windows portable app
+
+FoliTeX asks GitHub once a day whether a newer stable release exists. The status bar and the
+**Help** menu say so when there is one. **Help → Check for updates daily** turns this off, and
+**Help → Check for updates…** checks at any time. Builds from source have no updater.
+
+1. Choose **Help → Update to FoliTeX X.Y.Z…**, then **Update**. FoliTeX checks the
+   maintainer's signature before it downloads and unpacks the new version.
+2. Choose **Restart to update** and save open edits if asked.
+
+If the new version does not start, the previous one is put back. Otherwise FoliTeX deletes the
+previous version after running for a minute.
+
+- Keep the app in its own folder on a local NTFS drive, and your projects elsewhere. An update
+  stops if the FoliTeX folder has changed or extra files.
+- Only you and the administrators may have write access to the folder that contains FoliTeX.
+  A folder in your user profile works; `C:\FoliTeX` usually does not.
+- If the power fails during the restart, the FoliTeX folder may be missing. Move
+  `.folitex-update-…\previous` from beside it back to its old place and rename it.
+- Version 0.10.1 and earlier have no updater. Replace them by hand once.

@@ -4,6 +4,8 @@
 
 - Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
   button. The agent no longer needs a separate window.
+- The Windows portable build can update itself from GitHub Releases. It checks once a day,
+  which you can turn off in the Help menu, and installs only updates signed by the maintainer.
 
 ## 0.10.1 — 2026-12-25
 

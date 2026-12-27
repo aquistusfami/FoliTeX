@@ -17,7 +17,9 @@ Signatures** in Windows before running it.
 
 FoliTeX does not send documents to SignPath. Signing uses the compiled release
 executable and build metadata. Live editing sends the shared tab to the invited
-peer. Zotero queries go to the local Zotero application. Agent commands may
+peer. The Windows portable build asks the GitHub API for the latest release once a
+day, which shows GitHub your IP address; **Help → Check for updates daily** turns
+this off. Zotero queries go to the local Zotero application. Agent commands may
 share prompts and project files with the selected provider under that provider's
 privacy policy. External compilers and other commands can access the network,
 including to download packages. Only build projects and invite people you trust.
