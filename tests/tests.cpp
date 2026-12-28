@@ -4330,11 +4330,12 @@ void Tests::agentTerminal()
     QTRY_VERIFY_WITH_TIMEOUT(read(log + ".args").isEmpty() || read(log + ".args") == "\n", 5000); // no prompt this time
     QVERIFY(window.m_agent->running());
     QTRY_VERIFY_WITH_TIMEOUT(read(log + ".pid") != ended && read(log + ".pid").endsWith('\n'), 5000);
-    const QString agent = "/proc/" + read(log + ".pid").trimmed();
-    QVERIFY(QFileInfo::exists(agent));
+    // In a container nothing may collect an ended orphan, so a zombie counts as ended.
+    auto alive = [&, stat = "/proc/" + read(log + ".pid").trimmed() + "/stat"] { const QString line = read(stat); return !line.isEmpty() && !line.contains(") Z "); };
+    QVERIFY(alive());
     window.m_agent->stop();
     QVERIFY(!window.m_agent->running());
-    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(agent), 5000); // the agent itself, not only its shell
+    QTRY_VERIFY_WITH_TIMEOUT(!alive(), 5000); // the agent itself, not only its shell
     qputenv("PATH", path);
     qunsetenv("FOLITEX_FAKE_LOG");
 #endif
