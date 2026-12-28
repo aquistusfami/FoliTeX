@@ -2,10 +2,27 @@
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-28
+
+The Windows build gets an embedded agent terminal and can update itself.
+
+### Downloads
+- **Windows x64** — Extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.11.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.11.0/docs/INSTALL.md).
+
+Version 0.10.1 and earlier cannot update themselves. On Windows, replace them by hand this once.
+
+### Added
 - Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
   button. The agent no longer needs a separate window.
 - The Windows portable build can update itself from GitHub Releases. It checks once a day,
   which you can turn off in the Help menu, and installs only updates signed by the maintainer.
+
+### Fixed
+- A blank PDF and a busy processor core when a page was almost exactly as high as the view.
+- The PDF losing its place, and showing a wrong page number, when its pane changed width.
+- One undo after pasting whole lines also taking back the edit before it, with word wrap on.
 
 ## 0.10.1 — 2026-12-25
 
