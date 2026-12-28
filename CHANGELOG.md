@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.11.0 — 2026-12-27
+## 0.11.0 — 2026-12-28
 
 The Windows build gets an embedded agent terminal and can update itself.
 
