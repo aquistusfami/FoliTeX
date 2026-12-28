@@ -1,4 +1,6 @@
 #pragma once
+#include <QHash>
+#include <QElapsedTimer>
 #include <QAbstractScrollArea>
 #include <QCache>
 #include <QThread>
@@ -18,6 +20,7 @@ struct Tile
     int page = 0;
     int dpi1000 = 72000;
     QRect pixels;
+    bool dark = false; // light and dark swapped, colours kept
     QString key() const;
 };
 Q_DECLARE_METATYPE(Tile)
@@ -82,7 +85,9 @@ public:
     void fitWidth();
     void setZoom(double zoom);
     bool darkPages() const { return m_dark; }
-    void setDarkPages(bool on) { m_dark = on; viewport()->update(); }
+    void setDarkPages(bool on);
+    void markPlace(); // before a jump, so goBack() returns here
+    bool goBack();
     void goToPage(int page, double yPoints = 0);
     void syncTo(int page, double yPoints, double xPoints = -1);
     bool syncMarkVisible() const { return m_syncPage >= 0 && m_syncOpacity > 0; }
@@ -111,6 +116,7 @@ public:
     int matchCount() const { return m_matches.size(); }
     int currentMatch() const { return m_match; }
 signals:
+    void saveRequested();
     void loadRequested(QString path, int generation);
     void tileRequested(Tile tile);
     void textRequested(int generation, int page);
@@ -139,6 +145,14 @@ private slots:
 private:
     void layoutPages();
     void relayout();
+    struct Place { int page = 0; double share = 0; double zoom = 1; }; // what is at the top of the view
+    Place place() const;
+    void setPlace(const Place &place);
+    QHash<QString, Place> m_places; // of the documents shown before
+    QList<Place> m_back;
+    QElapsedTimer m_presentingSince;
+    bool m_blank = false; // a black screen while presenting
+    QString m_slideNumber; // digits typed before Enter
     void resetDocument();
     void applyDpi();
     void nextTile();
@@ -171,7 +185,7 @@ private:
     QTimer m_trimTimer; // trims the cache once scrolling and zooming pause
     double m_zoom = 1;
     bool m_presenting = false;
-    bool m_dark = false; // inverts pages at paint time, so cached tiles stay valid
+    bool m_dark = false; // the renderer swaps light and dark
     int m_slide = 0; // 0-based page shown while presenting
     int m_wheelTravel = 0;
     SmoothScroll *m_smooth;

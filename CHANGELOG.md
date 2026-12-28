@@ -25,14 +25,47 @@
 - Fix a new file getting its extension twice when you type it with the name.
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
 - Typing aids for LaTeX: closing halves for `$`, `\(`, `\[` and `\left(`; `\end{…}` on Enter; Tab and
-  Shift+Tab between table cells and to nest list items; Shift+Enter for the next row or item.
+  Shift+Tab between table cells and to nest list items; Enter for the next item, Shift+Enter for the
+  next row.
 - New table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
 - Paste or drop a picture to add it to the project with a figure around it.
+- **Insert → Picture…** chooses the file, and a picture can be dragged from Files into the text.
+- **Save PDF as…** in the File menu and the PDF's right-click menu.
+- Say when pasted text holds a `%` that would hide the rest of the line in the PDF.
+- `\end{…}` typed by hand replaces the one Enter had already written.
+- `\cite` also suggests the `\bibitem` keys of the document.
+- After a failed build F8 goes to the first error, not to an earlier warning.
+- Zooming the PDF keeps the middle of the page in the middle, and each document has its own zoom.
+- Half-open intervals such as `$[0,1)$` leave no stray bracket behind, and `\right)`, `\]` or `\)`
+  typed by hand takes the place of the one written ahead.
+- `\eqref` suggests equations first. A comma after an accepted `\cite` key goes on to the next key.
+- The formula preview no longer shows an equation number, which could be wrong.
+- Find in the PDF searches while you type.
+- **Find in files** names the folder it searches, and takes the project of a document from
+  elsewhere. A click on a result selects the match.
+- Tab goes from Find to Replace.
+- While presenting, a number and Enter go to that slide, and B shows a black screen.
+- Labels in the Outline can be hidden with a right-click.
+- Git no longer lists the build folder of a project.
+- The Vietnamese article template builds without a warning.
 - Suggest file names in `\includegraphics`, `\input` and `\addbibresource`. Suggestions come from the
   current project only, and no longer appear on Shift or the arrow keys or swallow Enter.
 - Wrap the selection in an environment, change an environment's name at both ends, and move,
   duplicate or delete whole lines.
 - **Go to definition** also finds commands, theorem environments and included files.
+- **Find in files** is Ctrl+Shift+F, as in other editors; Ctrl+Alt+F still works. `\dfrac` moved to
+  Alt+Shift+D.
+- Escape while naming a new file or folder takes it back.
+- Cancel in the spelling dictionary dialog no longer starts the check.
+- An agent that ends with an error, or on Ctrl+C, no longer asks to save a scrollback buffer.
+- Opening the find row or the bottom panel in a small window no longer moves the PDF.
+- The filter in Problems stays on after a rebuild, and is off while the panel is too narrow to show it.
+- A click on the **⋯** of a folded line unfolds it. A right-click beside the text no longer folds.
+- Dark PDF pages keep the colours of figures: red stays red and blue stays blue.
+- A PDF opens again at the page where you left it. Alt+Left in the PDF goes back after a link or a
+  page number.
+- The PDF page box takes the whole number: type it and press Enter, or Escape to stay.
+- The second half of a double-click on Present no longer skips a slide.
 
 ## 0.11.0 — 2026-12-28
 

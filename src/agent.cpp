@@ -1,5 +1,6 @@
 #include "agent.h"
 #include "editor.h"
+#include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDir>
@@ -190,8 +191,9 @@ void AgentPanel::start(const QString &prompt)
 #elif defined(FOLITEX_TERMINAL)
     stop();
     auto *terminal = new QTermWidget(0, this);
-    terminal->setShellProgram(exe);
-    terminal->setArgs(command(prompt));
+    // QTermWidget asks to save the scrollback when its program ends with an error, as agents do on Ctrl+C.
+    terminal->setShellProgram("/bin/sh");
+    terminal->setArgs(QStringList{"-c", "trap : INT; \"$@\"; exit 0", "agent", exe} + command(prompt));
     terminal->setWorkingDirectory(m_directory());
     terminal->setEnvironment({"TERM=xterm-256color", "COLORTERM=truecolor"});
     terminal->setColorScheme(lightTheme() ? ":/folitex-light.colorscheme" : ":/folitex-dark.colorscheme");
@@ -225,7 +227,9 @@ void AgentPanel::stop()
     m_stop->hide();
     m_agents->setEnabled(m_agents->count() != 0);
 #endif
+    const bool focused = terminal->isAncestorOf(QApplication::focusWidget());
     terminal->hide();
+    if (focused) m_start->setFocus(); // not whatever comes next in the window
     terminal->deleteLater(); // closes the pty, which hangs up the agent
     m_hint->show();
     m_start->setText("Start");

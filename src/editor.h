@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QTextEdit>
 #include <QPropertyAnimation>
 #include <QSyntaxHighlighter>
@@ -106,7 +107,8 @@ public:
     void insertTable(int rows, int columns, bool caption);
     static QList<QStringList> cellsOf(const QString &text); // of copied spreadsheet or CSV text; empty unless it has columns
     bool insertCells(const QList<QStringList> &rows);
-    bool pasteAsLatex(const QString &text); // cells as a table, other text with its special characters escaped
+    bool pasteAsLatex(const QString &text);
+    void insertFiles(const QStringList &paths); // pictures as figures, other files in tabs // cells as a table, other text with its special characters escaped
     bool alignColumns(); // pads the cells of the table around the cursor
     static QStringList environmentNames(); // the usual ones, to choose from
     QString environmentName() const; // the one around the cursor, or empty
@@ -193,6 +195,11 @@ private:
     static QString environmentSkeleton(const QString &name);
     static QString figure(const QString &path);
     void insertFigure(const QString &path);
+    bool atItemEnd() const;
+    void dropSecondEnd();
+    void dropSecondCloser();
+    bool mixedInterval(QChar typed, QChar next) const;
+    int m_citeEnd = -1; // where a suggested citation key ended its argument
     QStringList projectFiles(const QString &command) const;
     std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();
@@ -214,6 +221,8 @@ private:
     QCache<QString, QPixmap> m_previews{16 * 1024}; // key -> image (cost in KiB), null when rendering failed
     QPixmap remember(const QString &key, const QPixmap &pixmap);
     QSet<QString> m_rendering;
+    QList<QPair<QRectF, int>> m_badges; // of the folded lines on the screen, with their block numbers
+    QElapsedTimer m_barUsed;
     QFrame *m_selectionBar; // formatting buttons above a mouse selection
     void showSelectionBar();
     QLabel *m_previewPopup; // a tooltip-like window that shows the pixmap 1:1, unlike QToolTip's scaled <img>

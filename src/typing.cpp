@@ -185,7 +185,47 @@ bool Editor::typeDelimiter(QChar typed)
     else if (slash && open < 2)
         insertTemplate(typed + QString("\u2022\\") + closing);
     else return false;
+    m_completion->popup()->hide(); // it was open for \\left
     return true;
+}
+
+bool Editor::mixedInterval(QChar typed, QChar next) const
+{
+    const auto cursor = textCursor();
+    if (cursor.hasSelection() || !((typed == ')' && next == ']') || (typed == ']' && next == ')')) || escaped(document(), cursor.position())) return false;
+    if (!mathAtCursor() && mathAt(cursor.position()).isEmpty()) return false;
+    const QString before = codeOf(cursor.block().text().left(cursor.positionInBlock()));
+    QString open;
+    for (int i = 0; i < before.size(); ++i)
+    {
+        if (before[i] == '\\') ++i;
+        else if (QString("([{").contains(before[i])) open += before[i];
+        else if (QString(")]}").contains(before[i])) open.chop(1);
+    }
+    return open.endsWith(next == ']' ? '[' : '(');
+}
+
+// \\right), \\] or \\) typed by hand although it was written ahead: the one ahead goes.
+void Editor::dropSecondCloser()
+{
+    auto cursor = textCursor();
+    if (typst() || cursor.hasSelection()) return;
+    static const QRegularExpression closer(R"((?<!\\)(?:\\\\)*\K(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])])$)"),
+        ahead(R"(^\s*(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])]))");
+    const auto typed = closer.match(cursor.block().text().left(cursor.positionInBlock()));
+    if (!typed.hasMatch() || rawText(cursor.block())) return;
+    const QString source = maskedSource(toPlainText());
+    const auto next = ahead.match(source.mid(cursor.position(), 200));
+    const QString mark = typed.captured(1);
+    const bool right = mark.startsWith("\\right");
+    if (!next.hasMatch() || (right ? !next.captured(1).startsWith("\\right") : next.captured(1) != mark)) return;
+    static const QRegularExpression lefts(R"(\\left(?![A-Za-z]))"), rights(R"(\\right(?![A-Za-z]))"),
+        display(R"((?<!\\)(?:\\\\)*\\\[)"), displayEnd(R"((?<!\\)(?:\\\\)*\\\])"), inlined(R"((?<!\\)(?:\\\\)*\\\()"), inlineEnd(R"((?<!\\)(?:\\\\)*\\\))");
+    const auto &open = right ? lefts : mark == "\\]" ? display : inlined, &close = right ? rights : mark == "\\]" ? displayEnd : inlineEnd;
+    if (source.count(close) <= source.count(open)) return;
+    cursor.setPosition(cursor.position() + int(next.capturedLength()), QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
 }
 
 // Enter between an opening and its closing half, or after an environment that has no \end yet.
@@ -399,6 +439,30 @@ bool Editor::leaveList()
     cursor.insertText(end + '\n' + indentOf(end));
     setTextCursor(cursor);
     return true;
+}
+
+bool Editor::atItemEnd() const
+{
+    Item item;
+    const auto cursor = textCursor();
+    return !cursor.hasSelection() && cursor.block().text().mid(cursor.positionInBlock()).trimmed().isEmpty() && itemAtCursor(item);
+}
+
+// \end{…} typed by hand although Enter had already written it below: the one below goes.
+void Editor::dropSecondEnd()
+{
+    static const QRegularExpression end(R"(^\s*\\end\{([^{}]+)\}\s*$)");
+    auto cursor = textCursor();
+    const auto match = end.match(cursor.block().text());
+    auto below = cursor.block().next();
+    while (below.isValid() && below.text().trimmed().isEmpty()) below = below.next();
+    if (typst() || !match.hasMatch() || !below.isValid() || below.text().trimmed() != match.captured().trimmed() || rawText(cursor.block())) return;
+    const QString source = maskedSource(toPlainText()), name = match.captured(1) + '}';
+    if (source.count("\\begin{" + name) >= source.count("\\end{" + name)) return;
+    cursor.movePosition(QTextCursor::EndOfBlock);
+    cursor.setPosition(below.position() + below.length() - 1, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
 }
 
 // Tab and Shift+Tab between the cells of a row, then on to the next or previous row.
@@ -767,6 +831,15 @@ void Editor::insertFigure(const QString &path)
     insertTemplate("\\begin{figure}[ht]\n" + figure(path) + "\n\\end{figure}");
 }
 
+void Editor::insertFiles(const QStringList &paths)
+{
+    QMimeData data;
+    QList<QUrl> urls;
+    for (const QString &path : paths) urls << QUrl::fromLocalFile(path);
+    data.setUrls(urls);
+    insertFromMimeData(&data);
+}
+
 bool Editor::canInsertFromMimeData(const QMimeData *source) const
 {
     return source->hasImage() || source->hasUrls() || QTextEdit::canInsertFromMimeData(source);
@@ -779,7 +852,15 @@ void Editor::insertFromMimeData(const QMimeData *source)
     for (const QUrl &url : source->urls())
         if (url.isLocalFile()) files << url.toLocalFile();
     const bool image = files.isEmpty() && source->hasImage() && !source->hasText();
-    if ((files.isEmpty() && !image) || typst()) { QTextEdit::insertFromMimeData(source); return; }
+    if ((files.isEmpty() && !image) || typst())
+    {
+        QTextEdit::insertFromMimeData(source);
+        // Prose with "35% of": all after the sign is a comment, and the PDF would lose it without a word.
+        static const QRegularExpression percent(R"(\d\s?%[^\S\n]*[^\s%])");
+        if (!typst() && !source->text().contains('\\') && percent.match(source->text()).hasMatch() && !rawText(textCursor().block()))
+            emit notice("Text after % will not print · Undo, then Ctrl+Shift+V");
+        return;
+    }
 
     const QString path = property("path").toString();
     const QDir base = QFileInfo(path.isEmpty() ? QString() : BuildRunner::rootFile(path)).absoluteDir();

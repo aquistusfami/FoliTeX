@@ -442,6 +442,8 @@ bool BuildRunner::start(const QString &source, const QString &engine)
     QDir projectDir(QFileInfo(root).absolutePath());
     QDir buildDir(projectDir.filePath(".folitex-build"));
     buildDir.mkpath(".");
+    // Git leaves the folder out, without a line in the project's own .gitignore.
+    if (QFile ignore(buildDir.filePath(".gitignore")); !ignore.exists() && ignore.open(QIODevice::WriteOnly)) ignore.write("*\n");
     if (isTypst(root))
     {
         QString compiler = QStandardPaths::findExecutable("typst");
@@ -609,7 +611,7 @@ static bool confirm(QWidget *parent, const QString &title, const QString &text, 
     return box.clickedButton() == yes;
 }
 
-static const QString searchHint = "Ctrl+Alt+F searches every file of the folder.";
+static const QString searchHint = "Ctrl+Shift+F searches every file of the folder.";
 
 // Controls that belong together share one capsule.
 QWidget *capsule(std::initializer_list<QWidget *> widgets, int margin = 0)
@@ -754,6 +756,7 @@ Window::Window() : m_runner(this)
         if (save(currentEditor()) && m_buildOnSaveAction->isChecked() && !m_runner.running()) build();
     });
     add("Save as…", QKeySequence::SaveAs, [this] { save(currentEditor(), true); });
+    add("Save PDF as…", {}, [this] { savePdf(); });
     add("Create checkpoint", QKeySequence("Ctrl+Alt+S"), [this]
     {
         auto *e = currentEditor();
@@ -775,12 +778,13 @@ Window::Window() : m_runner(this)
     add("Replace", QKeySequence("Ctrl+H"), [showFind] { showFind(true); })->setShortcuts({QKeySequence("Ctrl+H"), QKeySequence("Ctrl+R")});
     add("Find next", QKeySequence("F3"), [find] { find(false); });
     add("Find previous", QKeySequence("Shift+F3"), [find] { find(true); });
-    add("Find in files…", QKeySequence("Ctrl+Alt+F"), [this]
+    auto *findInFiles = add("Find in files…", QKeySequence("Ctrl+Shift+F"), [this]
     {
         if (!currentEditor()) return;
-        QString query = askText(this, "Find in files", "Search text:", currentEditor()->textCursor().selectedText(), "Search");
+        QString query = askText(this, "Find in files", "Search in “" + searchFolder() + "”:", currentEditor()->textCursor().selectedText(), "Search");
         if (!query.isEmpty()) searchProject(query, false);
     });
+    findInFiles->setShortcuts({QKeySequence("Ctrl+Shift+F"), QKeySequence("Ctrl+Alt+F")});
     menu->addSeparator();
     add("Go to line…", QKeySequence("Ctrl+G"), [this]
     {
@@ -866,6 +870,15 @@ Window::Window() : m_runner(this)
         auto *editor = currentEditor();
         if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text())) m_status->setText("Copy text or spreadsheet cells first");
     });
+    addTyping("Picture…", {}, [this]
+    {
+        auto *editor = currentEditor();
+        if (!editor || editor->typst()) return;
+        const QString path = editor->property("path").toString();
+        const QStringList chosen = QFileDialog::getOpenFileNames(this, "Insert picture", path.isEmpty() ? m_workspace : QFileInfo(path).absolutePath(),
+            "Pictures (*.png *.jpg *.jpeg *.pdf *.eps)");
+        if (!chosen.isEmpty()) editor->insertFiles(chosen);
+    });
     add("Figure", QKeySequence(), insert("\\begin{figure}[ht]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{\u2022}\n    \\caption{\u2022}\n    \\label{fig:\u2022}\n\\end{figure}"));
     menu = insertMenu->addMenu("Table");
     addTyping("New table…", QKeySequence("Ctrl+T"), [this] { insertTable(); });
@@ -901,7 +914,7 @@ Window::Window() : m_runner(this)
     add("Subscript", QKeySequence("Ctrl+Shift+D"), insert("_{\u2022}"));
     add("Superscript", QKeySequence("Ctrl+Shift+U"), insert("^{\u2022}"));
     add("Fraction \\frac", QKeySequence("Alt+Shift+F"), insert("\\frac{\u2022}{\u2022}"));
-    add("Fraction \\dfrac", QKeySequence("Ctrl+Shift+F"), insert("\\dfrac{\u2022}{\u2022}"));
+    add("Fraction \\dfrac", QKeySequence("Alt+Shift+D"), insert("\\dfrac{\u2022}{\u2022}"));
     add("Square root", QKeySequence("Ctrl+Shift+Q"), insert("\\sqrt{\u2022}"));
     add("\\left", QKeySequence("Ctrl+Shift+L"), insert("\\left "));
     add("\\right", QKeySequence("Ctrl+Shift+R"), insert("\\right "));
@@ -921,7 +934,13 @@ Window::Window() : m_runner(this)
         if (m_pdf->viewCentre(page, point)) inverseSync(page, point.x(), point.y(), {}, -1);
     });
     menu->addSeparator();
-    add("Next problem", QKeySequence("F8"), [this] { if (!m_problems.isEmpty()) goToProblem((m_problemIndex + 1) % m_problems.size()); });
+    add("Next problem", QKeySequence("F8"), [this] { if (m_problems.isEmpty()) return;
+        int next = (m_problemIndex + 1) % m_problems.size();
+        // After a failed build the first press goes to what stopped it, not to an earlier warning.
+        if (m_problemIndex < 0)
+            for (int i = 0; i < m_problems.size(); ++i) if (m_problems[i].error) { next = i; break; }
+        goToProblem(next);
+    });
     add("Previous problem", QKeySequence("Shift+F8"), [this]
     {
         if (!m_problems.isEmpty()) goToProblem((m_problemIndex - 1 + m_problems.size()) % m_problems.size());
@@ -942,7 +961,7 @@ Window::Window() : m_runner(this)
     add("Command palette…", QKeySequence("Ctrl+K"), [this] { showPalette(false); })->setShortcuts({QKeySequence("Ctrl+K"), QKeySequence("Ctrl+Shift+P")});
     add("Quick open…", QKeySequence("Ctrl+P"), [this] { showPalette(true); });
     menu->addSeparator();
-    add("Go back", QKeySequence("Alt+Left"), [this] { navigate(false); });
+    add("Go back", QKeySequence("Alt+Left"), [this] { if (!m_pdf->hasFocus() || !m_pdf->goBack()) navigate(false); });
     add("Go forward", QKeySequence("Alt+Right"), [this] { navigate(true); });
     add("Next tab", QKeySequence("Ctrl+PgDown"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count()); });
     add("Previous tab", QKeySequence("Ctrl+PgUp"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count()); });
@@ -1000,14 +1019,32 @@ Window::Window() : m_runner(this)
     {
         const QString code = m_live->host(currentEditor());
         if (code.isEmpty()) { keepStatus("Cannot start sharing · Limit 512 Ki characters"); return; }
-        QMessageBox invite(QMessageBox::Information, "Share one document",
-            "Anyone with this code and local access can read and edit this tab. Invite only someone you trust.\n\n"
-            + QString(code).insert(code.size() / 2, "\n") + "\n\nFor another computer, forward port " + code.section(':', 0, 0)
-            + " over SSH. Closing this dialog leaves sharing active.", QMessageBox::Close, this);
-        invite.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        auto *copy = invite.addButton("Copy invite", QMessageBox::ActionRole);
-        invite.exec();
-        if (invite.clickedButton() == copy && m_live->active()) QApplication::clipboard()->setText(code);
+        QDialog invite(this);
+        invite.setWindowTitle("Share one document");
+        auto *layout = new QVBoxLayout(&invite);
+        auto *warning = new QLabel("Anyone with this code and local access can read and edit this tab. Invite only someone you trust.");
+        auto *shown = new QLineEdit(code);
+        shown->setObjectName("inviteCode");
+        shown->setAccessibleName("Invitation code");
+        shown->setReadOnly(true);
+        shown->setMinimumWidth(std::max(360, shown->fontMetrics().horizontalAdvance(code) + 32)); // whole, on every screen
+        auto *remote = new QLabel("For another computer, forward port " + code.section(':', 0, 0) + " over SSH. Closing this dialog leaves sharing active.");
+        for (auto *label : {warning, remote})
+        {
+            label->setWordWrap(true);
+            label->setParent(&invite);
+            label->ensurePolished(); // the style sheet's font decides the height
+            label->setFixedSize(shown->minimumWidth(), label->heightForWidth(shown->minimumWidth()));
+        }
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto *copy = buttons->addButton("Copy invite", QDialogButtonBox::AcceptRole);
+        connect(buttons, &QDialogButtonBox::accepted, &invite, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &invite, &QDialog::reject);
+        layout->setSpacing(12);
+        for (QWidget *widget : std::initializer_list<QWidget *>{warning, shown, remote, buttons}) layout->addWidget(widget);
+        copy->setDefault(true);
+        copy->setFocus();
+        if (invite.exec() == QDialog::Accepted && m_live->active()) QApplication::clipboard()->setText(code);
     });
     auto *join = add("Join session…", {}, [this]
     {
@@ -1069,6 +1106,7 @@ Window::Window() : m_runner(this)
     m_build->setAccessibleName("Build");
     connect(m_build, &QPushButton::clicked, this, &Window::build);
     m_pdf = new PdfView;
+    connect(m_pdf, &PdfView::saveRequested, this, [this] { savePdf(); });
     m_status = new ElidedLabel(Qt::ElideRight);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     // Problem counters: shown once there is something to count, click to open Problems.
@@ -1095,13 +1133,14 @@ Window::Window() : m_runner(this)
     m_engine = new QComboBox;
     m_engine->addItems({"pdfLaTeX", "LuaLaTeX", "XeLaTeX"});
     m_engine->setToolTip("TeX engine");
-    m_page = new QSpinBox;
+    m_page = new NumberBox(m_pdf);
     m_page->setRange(1, 1);
     m_page->setFixedWidth(26);
     m_page->setAccessibleName("PDF page");
+    m_page->setObjectName("pageBox");
     m_page->setAlignment(Qt::AlignRight);
     m_page->setToolTip("Page · type a number to go there");
-    connect(m_page, qOverload<int>(&QSpinBox::valueChanged), this, [this](int page) { m_pdf->goToPage(page); });
+    connect(m_page, qOverload<int>(&QSpinBox::valueChanged), this, [this](int page) { m_pdf->markPlace(); m_pdf->goToPage(page); });
     m_pageCount = new QLabel("/ 0");
     auto *pdfBar = m_pdfBar = new QWidget;
     pdfBar->setObjectName("pdfBar");
@@ -1129,11 +1168,10 @@ Window::Window() : m_runner(this)
     auto *zoomOut = pdfButton("minus", "Zoom out · Ctrl+-", [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
     // 100% is actual size at 96 dpi: a PDF point is 96/72 logical pixels, so percent = scale * 75.
     // Typing a percentage zooms to it; "–" until a document has a scale.
-    m_zoomBox = new QSpinBox;
+    m_zoomBox = new NumberBox(m_pdf);
     m_zoomBox->setRange(9, 600);
     m_zoomBox->setSpecialValueText("–");
     m_zoomBox->setSuffix("%");
-    m_zoomBox->setKeyboardTracking(false);
     m_zoomBox->setFixedWidth(52);
     m_zoomBox->setAlignment(Qt::AlignCenter);
     m_zoomBox->setToolTip("Zoom · type a value (100% = actual size)");
@@ -1153,7 +1191,7 @@ Window::Window() : m_runner(this)
     setGlyph(m_darkButton, "circle_lefthalf_fill", 18);
     m_darkButton->setCheckable(true);
     m_darkButton->setAccessibleName("Dark PDF pages");
-    m_darkButton->setToolTip("Dark PDF pages (images are inverted too)");
+    m_darkButton->setToolTip("Dark PDF pages");
     connect(m_darkButton, &QToolButton::toggled, this, [this](bool on) { m_pdf->setDarkPages(on); });
     m_zoomPill = capsule({zoomOut, m_zoomBox, zoomIn});
     pdfBarLayout->addWidget(m_zoomPill);
@@ -1172,6 +1210,7 @@ Window::Window() : m_runner(this)
     pdfFindClose->setAccessibleName("Close");
     m_pdfFind = new QLineEdit;
     m_pdfFind->setAccessibleName("Find in PDF");
+    m_pdfFind->setMinimumWidth(56);
     m_pdfFind->setPlaceholderText("Find in PDF");
     m_pdfFind->setToolTip("Enter: next match · Shift+Enter: previous");
     auto *pdfPrevious = new QToolButton;
@@ -1191,7 +1230,13 @@ Window::Window() : m_runner(this)
     { QFont underlined = m_pdfWord->font(); underlined.setUnderline(true); m_pdfWord->setFont(underlined); }
     for (auto *button : {m_pdfCase, m_pdfWord}) { button->setCheckable(true); button->setAccessibleName(button->toolTip()); }
     m_pdfMatches = new QLabel;
-    auto pdfFind = [this](bool backwards) { findInPdf(backwards); };
+    m_pdfMatches->setMinimumWidth(m_pdfMatches->fontMetrics().horizontalAdvance("00 of 000") + 14); // the buttons keep their place
+    auto *pdfFindTimer = new QTimer(this); // searches the whole document, so once typing pauses
+    pdfFindTimer->setSingleShot(true);
+    pdfFindTimer->setInterval(300);
+    auto pdfFind = [this, pdfFindTimer](bool backwards) { pdfFindTimer->stop(); findInPdf(backwards); };
+    connect(pdfFindTimer, &QTimer::timeout, this, [pdfFind] { pdfFind(false); });
+    connect(m_pdfFind, &QLineEdit::textEdited, this, [this, pdfFindTimer] { m_pdf->clearSearch(); m_pdfMatches->clear(); pdfFindTimer->start(); }); // the count was for other words
     connect(m_pdfFind, &QLineEdit::returnPressed, this, [pdfFind] { pdfFind(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier); });
     connect(pdfPrevious, &QToolButton::clicked, this, [pdfFind] { pdfFind(true); });
     connect(pdfNext, &QToolButton::clicked, this, [pdfFind] { pdfFind(false); });
@@ -1268,7 +1313,14 @@ Window::Window() : m_runner(this)
         for (int i = 0; i < m_tabs->count(); ++i)
         {
             const bool modified = qobject_cast<Editor *>(m_tabs->widget(i))->document()->isModified();
-            auto *action = m_tabList->menu()->addAction(m_tabs->tabText(i) + (modified ? " — Edited" : ""), this, [this, i] { m_tabs->setCurrentIndex(i); });
+            QString name = m_tabs->tabText(i);
+            for (int j = 0; j < m_tabs->count(); ++j) // files of the same name also show their folder
+                if (j != i && m_tabs->tabText(j) == m_tabs->tabText(i) && !m_tabs->widget(i)->property("path").toString().isEmpty())
+                {
+                    name += "  ·  " + QFileInfo(m_tabs->widget(i)->property("path").toString()).absoluteDir().dirName();
+                    break;
+                }
+            auto *action = m_tabList->menu()->addAction(name.replace('&', "&&") + (modified ? " — Edited" : ""), this, [this, i] { m_tabs->setCurrentIndex(i); });
             action->setCheckable(true);
             action->setChecked(i == m_tabs->currentIndex());
         }
@@ -1307,12 +1359,12 @@ Window::Window() : m_runner(this)
     m_find = new QLineEdit;
     m_find->setAccessibleName("Find");
     m_find->setPlaceholderText("Find");
-    m_find->setMinimumWidth(120);
+    m_find->setMinimumWidth(56);
     m_findCase = toolButton("Aa", "Match case", true);
     m_findWord = toolButton("ab", "Match whole word", true);
     { QFont underlined = m_findWord->font(); underlined.setUnderline(true); m_findWord->setFont(underlined); } // VS Code's whole-word mark
     m_findCount = new QLabel;
-    m_findCount->setMinimumWidth(70);
+    m_findCount->setMinimumWidth(m_findCount->fontMetrics().horizontalAdvance("No results") + 14);
     auto *previous = toolButton("", "Previous match · Shift+F3");
     setGlyph(previous, "chevron_up");
     auto *next = toolButton("", "Next match · F3 or Enter");
@@ -1340,6 +1392,7 @@ Window::Window() : m_runner(this)
     findLayout->addLayout(findRow, 0, 2);
     findLayout->addWidget(m_replace, 1, 1);
     findLayout->addWidget(m_replaceRow, 1, 2);
+    QTimer::singleShot(0, this, [this] { setTabOrder(m_find, m_replace); }); // once both are in the window
     auto incremental = [this]
     {
         // As in VS Code, typing searches again from the start of the current match.
@@ -1428,7 +1481,7 @@ Window::Window() : m_runner(this)
     for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
     headerLine->addSpacing(4);
     headerLine->addWidget(m_title, 1);
-    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}, 4), m_build, menuButton}) headerLine->addWidget(widget);
+    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}), m_build, menuButton}) headerLine->addWidget(widget);
     m_footer = new QWidget;
     m_footer->setObjectName("editorFooter");
     m_footer->setAttribute(Qt::WA_StyledBackground);
@@ -1472,6 +1525,8 @@ Window::Window() : m_runner(this)
     m_files->setIconSize(QSize(17, 17));
     m_files->setModel(m_fileModel);
     m_files->setHeaderHidden(true);
+    m_files->setDragEnabled(true); // a picture dropped on the text becomes a figure
+    m_files->setDragDropMode(QAbstractItemView::DragOnly);
     for (int column = 1; column < m_fileModel->columnCount(); ++column) m_files->hideColumn(column);
     m_files->setIndentation(16);
     m_files->setFrameShape(QFrame::NoFrame);
@@ -1512,10 +1567,16 @@ Window::Window() : m_runner(this)
     auto *delegate = new RenameDelegate(m_files);
     m_files->setItemDelegate(delegate);
     m_files->setEditTriggers(QAbstractItemView::EditKeyPressed);
-    connect(delegate, &QAbstractItemDelegate::closeEditor, this, [this]
+    connect(delegate, &QAbstractItemDelegate::closeEditor, this, [this](QWidget *, QAbstractItemDelegate::EndEditHint hint)
     {
-        // A new file opens once its name is set (or kept with Escape).
-        QString path = std::exchange(m_newFile, QString());
+        // A new file opens once its name is set; Escape takes the new file or folder back.
+        const QString path = std::exchange(m_newFile, QString());
+        if (!path.isEmpty() && hint == QAbstractItemDelegate::RevertModelCache)
+        {
+            if (QFileInfo(path).isDir()) QDir().rmdir(path); // only while empty
+            else if (QFileInfo(path).size() == 0) QFile::remove(path);
+            return;
+        }
         if (!path.isEmpty() && QFileInfo(path).isFile() && !QStringList{"pdf", "png", "jpg", "jpeg", "svg", "eps"}.contains(QFileInfo(path).suffix().toLower()))
             openSource(path);
     });
@@ -1639,6 +1700,16 @@ Window::Window() : m_runner(this)
     };
     m_filesButton = segment("Files", "Explorer · Ctrl+Shift+O toggles the side bar", m_files);
     m_outlineButton = segment("Outline", "Outline", m_outline);
+    m_outline->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_outline, &QWidget::customContextMenuRequested, this, [this](const QPoint &at)
+    {
+        QMenu menu(this);
+        auto *labels = menu.addAction("Show labels");
+        labels->setCheckable(true);
+        labels->setChecked(QSettings().value("outlineLabels", true).toBool());
+        connect(labels, &QAction::toggled, this, [this](bool on) { QSettings().setValue("outlineLabels", on); refreshOutline(); });
+        menu.exec(m_outline->viewport()->mapToGlobal(at));
+    });
     connect(m_outline, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item)
     {
         const QString path = item->data(0, Qt::UserRole + 2).toString();
@@ -1759,6 +1830,9 @@ Window::Window() : m_runner(this)
         }
         else if (!openSource(path)) return;
         currentEditor()->goToLine(item->data(0, Qt::UserRole + 1).toInt(), item->data(0, Qt::UserRole + 2).toInt());
+        auto cursor = currentEditor()->textCursor();
+        cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, item->data(0, Qt::UserRole + 3).toInt()); // which one of the line
+        currentEditor()->setTextCursor(cursor);
         currentEditor()->setFocus();
     };
     connect(m_results, &QTreeWidget::itemClicked, this, jumpToResult);
@@ -1773,22 +1847,7 @@ Window::Window() : m_runner(this)
     filter->setPlaceholderText("Filter problems");
     filter->setFixedWidth(150);
     filter->setClearButtonEnabled(true);
-    connect(filter, &QLineEdit::textChanged, this, [this](const QString &text)
-    {
-        for (int i = 0; i < m_problemsView->topLevelItemCount(); ++i)
-        {
-            auto *group = m_problemsView->topLevelItem(i);
-            bool fileMatches = group->text(0).contains(text, Qt::CaseInsensitive);
-            int shown = 0;
-            for (int j = 0; j < group->childCount(); ++j)
-            {
-                bool match = fileMatches || group->child(j)->text(0).contains(text, Qt::CaseInsensitive);
-                group->child(j)->setHidden(!match);
-                shown += match;
-            }
-            group->setHidden(group->childCount() && !shown);
-        }
-    });
+    connect(filter, &QLineEdit::textChanged, this, &Window::filterProblems);
     auto panelButton = [&](const QString &icon, const QString &tip)
     {
         auto *button = new QToolButton;
@@ -1838,6 +1897,9 @@ Window::Window() : m_runner(this)
     m_horizontal->addWidget(m_side);
     auto *column = new QWidget;
     column->setObjectName("editorColumn");
+    // Set here, so that opening a find row or the panel never moves the dividers.
+    column->setMinimumWidth(300);
+    m_pdfPane->setMinimumWidth(280);
     auto *columnLayout = new QVBoxLayout(column);
     columnLayout->setContentsMargins(0, 0, 0, 0);
     columnLayout->setSpacing(0);
@@ -1903,12 +1965,12 @@ Window::Window() : m_runner(this)
         setProblems(problems, directory, success);
         int errors = int(std::count_if(problems.cbegin(), problems.cend(), [](const Problem &p) { return p.error; }));
         const int warnings = int(problems.size()) - errors;
-        m_status->setStyleSheet(success ? QString() : themed("color:#FFB4AB;"));
         if (success)
             keepStatus(warnings ? QString("Build succeeded · %1 warning%2").arg(warnings).arg(warnings == 1 ? "" : "s") : "Build succeeded");
         else
             keepStatus(errors ? QString("Build failed: %1 error%2 · F8 to go to the first").arg(errors).arg(errors == 1 ? "" : "s")
                                      : "Build failed: see Output");
+        m_status->setProperty("alert", success ? QString() : m_status->text());
         // nonstopmode still writes a PDF after most errors; show it so the edits are visible.
         const QFileInfo pdfInfo(pdf);
         const bool rewritten = pdfInfo.exists()
@@ -2099,13 +2161,28 @@ void Window::reloadSource(Editor *editor)
     QTimer::singleShot(8000, this, [this, reloaded] { if (m_status->text() == reloaded) m_status->clear(); });
 }
 
+// A document from outside the open folder is searched with its own project.
+bool Window::searchesWorkspace() const
+{
+    const QString path = currentEditor() ? currentEditor()->property("path").toString() : QString();
+    return !m_workspace.isEmpty() && (path.isEmpty() || path.startsWith(m_workspace + '/'));
+}
+
+QString Window::searchFolder() const
+{
+    if (searchesWorkspace()) return QFileInfo(m_workspace).fileName();
+    const QString path = currentEditor() ? currentEditor()->property("path").toString() : QString();
+    return path.isEmpty() ? "Untitled" : QFileInfo(BuildRunner::rootFile(path)).absoluteDir().dirName();
+}
+
 void Window::searchProject(const QString &query, bool references)
 {
     if (query.isEmpty()) { m_status->setText("Place the cursor on a label or reference"); return; }
     delete m_searchTimer;
     m_results->clear();
     m_searchOrigin = currentEditor();
-    const bool workspace = !references && !m_workspace.isEmpty();
+    const bool workspace = !references && searchesWorkspace();
+    const QString place = references ? QString() : " in “" + searchFolder() + "”";
     bool complete = true;
     const auto files = workspace ? QList<ProjectSource>{} : currentEditor()->projectSources(&complete);
     const QDir base = workspace ? QDir(m_workspace) : QFileInfo(files.first().path).absoluteDir();
@@ -2123,15 +2200,16 @@ void Window::searchProject(const QString &query, bool references)
                 end = text.indexOf('\n', start);
             }
             if (end < 0) end = text.size();
-            int left = std::max(start, pos - 60);
+            const int left = pos - start > 30 ? pos - 24 : start; // the match stays in sight in a narrow panel
             auto *item = new QTreeWidgetItem(m_results);
-            item->setText(0, text.mid(left, std::min(200, end - left)).trimmed());
+            item->setText(0, (left > start ? "…" : "") + text.mid(left, std::min(200, end - left)).trimmed());
             item->setText(1, QString("%1 · Ln %2").arg(name).arg(line));
             item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
             item->setForeground(1, themeColor("#BEC9C6"));
             item->setData(0, Qt::UserRole, path);
             item->setData(0, Qt::UserRole + 1, line);
             item->setData(0, Qt::UserRole + 2, pos - start);
+            item->setData(0, Qt::UserRole + 3, query.size());
             return true;
         };
         if (references)
@@ -2147,12 +2225,12 @@ void Window::searchProject(const QString &query, bool references)
     };
     m_panel->setCurrentWidget(m_results);
     showPanel();
-    auto finish = [this, query, references](bool complete)
+    auto finish = [this, query, references, place](bool complete)
     {
         const int count = m_results->topLevelItemCount();
         const QString noun = references ? (count == 1 ? "reference" : "references") : (count == 1 ? "match" : "matches");
-        m_results->setHeaderLabel(QString("%1 %2 for “%3”%4").arg(count)
-            .arg(noun, query, complete && count < 5000 ? "" : " (partial results)"));
+        m_results->setHeaderLabel(QString("%1 %2 for “%3”%4%5").arg(count)
+            .arg(noun, query, place, complete && count < 5000 ? "" : " (partial results)"));
     };
     if (!workspace)
     {
@@ -2255,6 +2333,7 @@ void Window::refreshOutline()
     auto *editor = currentEditor();
     if (!editor) return;
     const auto files = editor->projectSources();
+    const bool labels = QSettings().value("outlineLabels", true).toBool();
     const QDir base = QFileInfo(files.first().path).absoluteDir();
     const QIcon icons[] = {plainIcon("tag", "#899391"), plainIcon("doc_text", "#899391"), plainIcon("flag", "#CCA700")}; // label, file, TODO
     for (const auto &file : files)
@@ -2272,6 +2351,7 @@ void Window::refreshOutline()
         QList<QPair<int, QTreeWidgetItem *>> parents;
         for (const auto &entry : Editor::outline(file.text, editor->typst()))
         {
+            if (entry.kind == OutlineEntry::Label && !labels) continue;
             if (entry.kind == OutlineEntry::Section)
                 while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
             auto *item = parents.isEmpty() ? new QTreeWidgetItem(group) : new QTreeWidgetItem(parents.last().second);
@@ -2284,7 +2364,7 @@ void Window::refreshOutline()
             item->setData(0, Qt::UserRole, entry.line);
             item->setData(0, Qt::UserRole + 1, entry.kind);
             item->setData(0, Qt::UserRole + 2, file.path);
-            item->setToolTip(0, QString("%1 · line %2").arg(QStringList{"Section", "Label", "File", "To do"}[entry.kind]).arg(entry.line));
+            item->setToolTip(0, entry.title.toHtmlEscaped() + QString("<br>%1 · line %2").arg(QStringList{"Section", "Label", "File", "To do"}[entry.kind]).arg(entry.line));
             if (entry.kind == OutlineEntry::Section) parents.append({entry.level, item});
         }
     }
@@ -2298,6 +2378,7 @@ void Window::openWorkspace(const QString &directory)
     if (!info.isDir()) return;
     m_workspace = QDir::cleanPath(info.absoluteFilePath()); // no trailing slash, so the folder has a name
     m_files->setRootIndex(m_fileModel->setRootPath(m_workspace));
+    m_files->collapseAll(); // the view remembers the folders opened last time
     m_expandedFolders.clear();
     m_collapseFolders->setEnabled(false);
     if (m_git->isVisible()) m_git->refresh();
@@ -2459,7 +2540,9 @@ void Window::updateWelcome()
             auto *recentTitle = new QLabel("Recent");
             recentTitle->setObjectName("welcomeHint");
             layout->addWidget(recentTitle);
-            for (const QString &path : m_recent.mid(0, 5))
+            QStringList recent = m_recent;
+            recent.removeIf([](const QString &path) { return !path.startsWith("//") && !QFileInfo::exists(path); }); // a server may be slow to answer
+            for (const QString &path : recent.mid(0, 5))
             {
                 QString parent = QDir::toNativeSeparators(QFileInfo(path).absolutePath()).replace(QDir::homePath(), "~");
                 // The folder is a hint; keep the row one line wide, eliding the middle of long paths.
@@ -2651,10 +2734,7 @@ Editor *Window::newDocument(const QString &text)
         updatePosition();
         noteLocation();
         if (!m_runner.running() && m_status->text() != m_statusKeep)
-        {
-            m_status->setStyleSheet({});
             m_status->clear(); // the right side already shows where the cursor is
-        }
     });
     editor->setFocus();
     return editor;
@@ -2664,6 +2744,28 @@ void Window::keepStatus(const QString &text)
 {
     m_statusKeep = text;
     m_status->setText(text);
+}
+
+// The build keeps its PDF in a hidden folder; this is the copy to send or print.
+void Window::savePdf(QString target)
+{
+    const QString source = m_pdf->path();
+    if (source.isEmpty()) { keepStatus("No PDF yet · F5 builds it"); return; }
+    const QString root = source.contains("/.folitex-build/") ? source.section("/.folitex-build/", 0, 0) : QFileInfo(source).absolutePath();
+    if (target.isEmpty()) target = QFileDialog::getSaveFileName(this, "Save PDF as", root + '/' + QFileInfo(source).fileName(), "PDF (*.pdf)");
+    if (target.isEmpty()) return;
+    if (QFileInfo(target).suffix().isEmpty())
+    {
+        target += ".pdf";
+        // The dialog asked about the name without the ending.
+        if (QFileInfo::exists(target)) { keepStatus(QFileInfo(target).fileName() + " already exists · Choose another name"); return; }
+    }
+    if (QFileInfo(target) == QFileInfo(source)) { keepStatus("That is the PDF itself · Choose another name"); return; }
+    QFile in(source);
+    QSaveFile out(target);
+    const QByteArray bytes = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+    const bool saved = !bytes.isEmpty() && out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
+    keepStatus(saved ? "PDF saved as " + QFileInfo(target).fileName() : "Could not save the PDF: " + (out.errorString().isEmpty() ? in.errorString() : out.errorString()));
 }
 
 void Window::setTabTitle(Editor *editor)
@@ -2735,8 +2837,16 @@ void Window::syncPdfToTab(Editor *editor)
     const QString built = BuildRunner::pdfPath(root);
     if (QFileInfo::exists(built) && (m_pdf->path().isEmpty() || QFileInfo(built) != QFileInfo(m_pdf->path())))
         openPdf(built);
+    // Built, but the problems and the build result are still those of another project.
+    const QString folder = path.startsWith(m_workspace + '/') && !m_workspace.isEmpty() ? m_workspace : QFileInfo(root).absolutePath();
+    if (!m_lastRoot.isEmpty() && !m_lastRoot.startsWith(folder + '/') && !path.startsWith(QFileInfo(m_lastRoot).absolutePath() + '/'))
+    {
+        m_lastRoot.clear();
+        setProblems({}, {}, false);
+        keepStatus({});
+    }
     // Not built yet: another project's output would pass for this one's.
-    const QString shown = m_pdf->path(), folder = path.startsWith(m_workspace + '/') && !m_workspace.isEmpty() ? m_workspace : QFileInfo(root).absolutePath();
+    const QString shown = m_pdf->path();
     if (QFileInfo::exists(built) || !shown.contains("/.folitex-build/") || shown.startsWith(folder + '/')) return;
     if (!m_watcher.files().isEmpty()) m_watcher.removePaths(m_watcher.files());
     m_pdf->clear();
@@ -2763,7 +2873,7 @@ QList<QPair<QString, QString>> Window::builtinTemplates()
         {"Article", "\\documentclass[11pt,a4paper]{article}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath,amssymb}\n"
             "\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{\u2022}\n\\author{\u2022}\n\\date{\\today}\n\n"
             "\\begin{document}\n\\maketitle\n\n\\section{\u2022}\n\u2022\n\n\\end{document}\n"},
-        {"Article (Vietnamese)", "\\documentclass[12pt,a4paper]{article}\n\\usepackage[T5]{fontenc}\n\\usepackage[vietnamese]{babel}\n"
+        {"Article (Vietnamese)", "\\documentclass[12pt,a4paper]{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T5]{fontenc}\n\\usepackage[vietnamese]{babel}\n"
             "\\usepackage{amsmath,amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{\u2022}\n\\author{\u2022}\n"
             "\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\\section{\u2022}\n\u2022\n\n\\end{document}\n"},
         {"Report", "\\documentclass[12pt,a4paper]{report}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath,amssymb}\n"
@@ -2894,7 +3004,7 @@ QString Window::newEntry(const QString &directory, bool folder)
         return {};
     }
     file.close();
-    if (!folder) m_newFile = path;
+    m_newFile = path;
     // Asking the model for the new entry now would add it twice: its watcher removes and re-adds
     // it moments later, which closes the inline editor. Rename once the model lists it itself.
     m_pendingRename = path;
@@ -3239,7 +3349,6 @@ void Window::build()
     const QString magic = root.isEmpty() ? QString() : BuildRunner::magicProgram(root);
     m_buildLabel = isTypst(root) ? QString("Building with Typst…") : magic.isEmpty() ? QString("Building…") : QString("Building with %1 (magic comment)…").arg(magic);
     m_buildElapsed.start();
-    m_status->setStyleSheet({});
     m_status->setText(m_buildLabel); m_build->setIcon(m_stopIcon); m_build->setAccessibleName("Stop build"); m_build->setToolTip("Stop build · F5");
     m_lastRoot = root;
     if (m_runner.start(source, m_engine->currentText())) m_buildTimer.start();
@@ -3483,8 +3592,8 @@ void Window::setProblems(const QList<Problem> &problems, const QString &director
             : "Build the document to check it. Warnings and errors appear here, and F8 steps through them.");
     }
     if (problems.isEmpty() && success && m_vertical && m_panel->currentWidget() == m_problemsView) showPanel(false);
-    updatePanelActions();
     m_problems = problems;
+    updatePanelActions();
     m_problemsTime = QDateTime::currentDateTime();
     m_problemIndex = -1;
     m_problemsView->clear();
@@ -3614,6 +3723,25 @@ void Window::setMenuBarShown(bool on)
     m_menuBarAction->setChecked(on);
 }
 
+// The rows that hold the filter's text; all of them while the filter has no room.
+void Window::filterProblems()
+{
+    const QString text = m_problemFilter->isVisibleTo(m_problemFilter->parentWidget()) ? m_problemFilter->text() : QString();
+    for (int i = 0; i < m_problemsView->topLevelItemCount(); ++i)
+    {
+        auto *group = m_problemsView->topLevelItem(i);
+        const bool file = group->text(0).contains(text, Qt::CaseInsensitive);
+        int shown = 0;
+        for (int j = 0; j < group->childCount(); ++j)
+        {
+            const bool match = file || group->child(j)->text(0).contains(text, Qt::CaseInsensitive);
+            group->child(j)->setHidden(!match);
+            shown += match;
+        }
+        group->setHidden(group->childCount() && !shown);
+    }
+}
+
 void Window::updatePanelActions()
 {
     if (!m_panel) return;
@@ -3629,6 +3757,7 @@ void Window::updatePanelActions()
             for (auto *button : actions->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly))
                 if (button->isVisibleTo(actions)) needed += button->sizeHint().width() + 2;
         m_problemFilter->setVisible(want && m_panel->width() >= needed);
+        filterProblems();
     }
     if (actions)
     {

@@ -123,6 +123,7 @@ private slots:
     void wheelAnimation();
     void tiledPdf();
     void pageThatJustFits();
+    void readingPdf();
     void navigationHistory();
     void quickOpenAndCommands();
     void selectionBarAndFocusMode();
@@ -905,6 +906,18 @@ void Tests::typingAids()
     const auto type = [&](const QString &text) { QTest::keyClicks(&editor, text); completer->popup()->hide(); };
     const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(&editor, k, m); };
 
+    // Half-open intervals, and closing halves typed by hand although they are there.
+    set("|"); type("Take $[0,1)$."); QCOMPARE(now(), "Take $[0,1)$.|");
+    set("|"); type("$(0,1]$ and $f([a](b))$"); QCOMPARE(now(), "$(0,1]$ and $f([a](b))$|");
+    set("|"); type("[a (b)] (c)"); QCOMPARE(now(), "[a (b)] (c)|");
+    set("|"); type("$\\left(a+b\\right)$ x"); QCOMPARE(now(), "$\\left(a+b\\right)$ x|");
+    set("|"); type("$\\left[0,1\\right)$ x"); QCOMPARE(now(), "$\\left[0,1\\right)$ x|");
+    set("|"); type("\\(a\\) \\[b\\]c"); QCOMPARE(now(), "\\(a\\) \\[b\\]c|");
+    set("|"); type("\\["); key(Qt::Key_Return); type("x"); key(Qt::Key_Return); type("\\]"); QCOMPARE(now(), "\\[\n    x\n    \\]|");
+    set("\\left(\\left(a|\\right)\\right)"); type("\\right)"); QCOMPARE(now(), "\\left(\\left(a\\right)|\\right)");
+    // Tab after \left( does not take a leftover suggestion.
+    set("|"); QTest::keyClicks(&editor, "$\\left("); key(Qt::Key_Tab); QVERIFY(!editor.toPlainText().contains("\\\\"));
+
     // Dollars.
     set("Let |"); type("$x$ and $$y$$.");
     QCOMPARE(now(), "Let $x$ and $$y$$.|");
@@ -1027,10 +1040,52 @@ void Tests::projectWords()
     QCOMPARE(completer->completionCount(), 1);
     QCOMPARE(completer->currentCompletion(), "one");
     completer->popup()->hide();
+    // Works listed in the document itself, not only in a .bib file.
+    editor->insertPlainText("}\n\\bibitem[D]{deaton}\n% \\bibitem{no}\n\\cite{");
+    QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
+    QCOMPARE(completer->completionCount(), 1);
+    QCOMPARE(completer->currentCompletion(), "deaton");
+    completer->popup()->hide();
+    // A comma after an accepted key goes on inside the argument.
+    editor->insertPlainText("dea}");
+    editor->moveCursor(QTextCursor::PreviousCharacter);
+    QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
+    QTest::keyClick(completer->popup(), Qt::Key_Return);
+    QTest::keyClicks(editor, ",");
+    QVERIFY2(editor->toPlainText().endsWith("\\cite{deaton,}"), qPrintable(editor->toPlainText()));
+    completer->popup()->hide();
+    editor->moveCursor(QTextCursor::End);
+    // Prose with a percent sign loses its end in the PDF: say so. LaTeX is left alone.
+    QSignalSpy notice(editor, &Editor::notice);
+    const auto paste = [&](const QString &text) { QApplication::clipboard()->setText(text); editor->paste(); return notice.takeFirst().value(0).toString(); };
+    QVERIFY(paste("Food took 35% of income").contains("Ctrl+Shift+V"));
+    for (const QString &text : {"a 35\\% share", "x = 3 % note \\foo", "35%"})
+    {
+        QApplication::clipboard()->setText(text);
+        editor->paste();
+        QVERIFY2(notice.isEmpty(), qPrintable(text));
+    }
     QVERIFY(window.openSource(dir.filePath("a/main.tex")));
     editor = window.currentEditor();
     QCOMPARE(at(4, 9), "part.tex:1");
     QCOMPARE(at(0, 3), "");
+    // A document from outside the open folder is searched with its own project, and the place is named.
+    window.openWorkspace(dir.filePath("b"));
+    window.searchProject("newtheorem", false);
+    QTRY_COMPARE(window.m_results->headerItem()->text(0), "1 match for “newtheorem” in “a”");
+    emit window.m_results->itemClicked(window.m_results->topLevelItem(0), 0);
+    QCOMPARE(window.currentEditor()->textCursor().selectedText(), "newtheorem");
+    QVERIFY(window.openSource(dir.filePath("b/main.tex")));
+    window.searchProject("other", false);
+    QTRY_COMPARE(window.m_results->headerItem()->text(0), "1 match for “other” in “b”");
+    // Tab goes from Find to Replace.
+    window.m_replaceToggle->setChecked(true);
+    window.m_findBar->show();
+    window.activateWindow();
+    window.m_find->setFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window.m_find, Qt::Key_Tab);
+    QCOMPARE(QApplication::focusWidget(), window.m_replace);
 }
 
 // Tab, Shift+Tab and Shift+Enter in lists, and one undo step for everything the editor writes.
@@ -1076,7 +1131,7 @@ void Tests::listsAndUndo()
 #define ROUND(...) if (const QString fault = check(__VA_ARGS__); !fault.isEmpty()) wrong << fault
     const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { return [&editor, k, m] { QTest::keyClick(&editor, k, m); }; };
     const auto type = [&](const QString &text) { return [&editor, text] { QTest::keyClicks(&editor, text); }; };
-    const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier);
+    const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier), enter = key(Qt::Key_Return);
 
     const QString nested = "\\begin{itemize}\n  \\item one\n    \\begin{itemize}\n      \\item tw|o\n    \\end{itemize}\n\\end{itemize}";
     const QString flat = "\\begin{itemize}\n  \\item one\n  \\item tw|o\n\\end{itemize}";
@@ -1093,8 +1148,12 @@ void Tests::listsAndUndo()
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item |\n    \\end{itemize}\n\\end{itemize}",
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item |\n\\end{itemize}", next);
     ROUND("empty item leaves the list", "  \\begin{itemize}\n    \\item a\n    \\item |\n  \\end{itemize}\nx", "  \\begin{itemize}\n    \\item a\n  \\end{itemize}\n  |\nx", next);
-    ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", next);
-    ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", next);
+    ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", enter);
+    ROUND("line in an item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |\n\\end{itemize}", next);
+    ROUND("next item after a second line", "\\begin{itemize}\n  \\item a\n  b|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  b\n  \\item |\n\\end{itemize}", next);
+    ROUND("break an item", "\\begin{itemize}\n  \\item a|b\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |b\n\\end{itemize}", enter);
+    ROUND("Enter leaves the list", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n\\end{itemize}\n|", enter);
+    ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", enter);
     // Tab in the other environments: spaces up to the next column, whole selected lines, cells.
     ROUND("text in a centre", "\\begin{center}\n|x\n\\end{center}", "\\begin{center}\n    |x\n\\end{center}", tab);
     ROUND("selected items", "\\begin{itemize}\n|\\item a\n\\item b|\n\\end{itemize}", "\\begin{itemize}\n    \\item a\n    \\item b\n\\end{itemize}", tab);
@@ -1132,11 +1191,14 @@ void Tests::listsAndUndo()
         QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
         QTest::keyClick(completer->popup(), Qt::Key_Return);
     });
+    // \\end typed by hand over the one Enter wrote.
+    ROUND("second end", "\\begin{abstract}\n    x\n|\n\\end{abstract}\ny", "\\begin{abstract}\n    x\n\\end{abstract}|\ny", type("\\end{abstract}"), 0);
+    ROUND("end of the inner list", "\\begin{a}\n\\begin{a}\n|\n\\end{a}", "\\begin{a}\n\\begin{a}\n\\end{a}|\n\\end{a}", type("\\end{a}"), 0);
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join("\n\n")));
     // Typed text comes back word by word or whole, but always to the same text.
     ROUND("several", "|", "\\begin{itemize}\n    \\item a\n    \\item b|\n\\end{itemize}", [&]
     {
-        type("\\begin{itemize}")(); completer->popup()->hide(); key(Qt::Key_Return)(); type("a")(); next(); type("b")();
+        type("\\begin{itemize}")(); completer->popup()->hide(); enter(); type("a")(); enter(); type("b")();
     }, 0);
     while (editor.document()->isUndoAvailable()) editor.undoText();
     QCOMPARE(editor.toPlainText(), "");
@@ -1816,6 +1878,7 @@ void Tests::buildProblems()
     // In the window: a failed build opens Problems, F8 walks them, editors show squiggles.
     Window window;
     window.resize(1100, 700);
+    window.resize(1600, 900); // room for the filter
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     QVERIFY(window.openSource(main));
@@ -1840,10 +1903,7 @@ void Tests::buildProblems()
     for (QTreeWidgetItemIterator it(view); *it; ++it) shown += (*it)->parent() && !(*it)->isHidden();
     QCOMPARE(shown, 1);
     filter->clear();
-    next->trigger(); // the first problem: main.tex line 4 (warnings and errors keep log order)
-    QCOMPARE(window.currentEditor()->property("path").toString(), QFileInfo(main).absoluteFilePath());
-    QCOMPARE(window.currentEditor()->lineNumber(), 4);
-    next->trigger();
+    next->trigger(); // the first error, not the warning about main.tex line 4 before it
     QCOMPARE(QFileInfo(window.currentEditor()->property("path").toString()), QFileInfo(results));
     QCOMPARE(window.currentEditor()->lineNumber(), 2);
     auto squiggles = window.currentEditor()->extraSelections();
@@ -1851,6 +1911,10 @@ void Tests::buildProblems()
     {
         return s.format.underlineStyle() == QTextCharFormat::WaveUnderline && s.cursor.block().blockNumber() == 1;
     }));
+    // From there in log order, round to the warnings.
+    for (int i = 1; i < window.m_problems.size(); ++i) next->trigger();
+    QCOMPARE(window.currentEditor()->property("path").toString(), QFileInfo(main).absoluteFilePath());
+    QCOMPARE(window.currentEditor()->lineNumber(), 4);
 }
 
 void Tests::menuBarToggle()
@@ -2134,6 +2198,18 @@ void Tests::presentation()
     QCOMPARE(viewer.currentPage(), 3);
     QTest::keyClick(&viewer, Qt::Key_Space);
     QCOMPARE(viewer.currentPage(), 3); // stays on the last page
+    QTest::keyClick(&viewer, Qt::Key_2); // a number and Enter
+    QTest::keyClick(&viewer, Qt::Key_Return);
+    QCOMPARE(viewer.currentPage(), 2);
+    const auto centre = [&] { return viewer.viewport()->grab().toImage().pixelColor(viewer.viewport()->rect().center()); };
+    QTRY_COMPARE(centre(), QColor(Qt::white));
+    QTest::keyClick(&viewer, Qt::Key_B);
+    QCOMPARE(centre(), QColor(Qt::black));
+    QTest::keyClick(&viewer, Qt::Key_Space); // back, on the same slide
+    QCOMPARE(centre(), QColor(Qt::white));
+    QCOMPARE(viewer.currentPage(), 2);
+    QTest::keyClick(&viewer, Qt::Key_Space);
+    QCOMPARE(viewer.currentPage(), 3);
     QTest::mouseClick(viewer.viewport(), Qt::LeftButton);
     QCOMPARE(viewer.currentPage(), 3);
     QTest::keyClick(&viewer, Qt::Key_Home);
@@ -2241,11 +2317,21 @@ void Tests::explorerOperations()
     QTRY_VERIFY(QFileInfo::exists(root + "/note.tex"));
     QVERIFY(!QFileInfo::exists(root + "/note.tex.tex"));
     window.closeTab(window.m_tabs->currentIndex());
+    // Escape takes back what was just created.
+    for (bool isFolder : {false, true})
+    {
+        const QString cancelled = window.newEntry(root, isFolder);
+        QTRY_VERIFY(inlineEditor() && inlineEditor()->isVisible());
+        QVERIFY(QFileInfo::exists(cancelled));
+        QTest::keyClick(inlineEditor(), Qt::Key_Escape);
+        QTRY_VERIFY(!QFileInfo::exists(cancelled));
+        QTRY_VERIFY(!inlineEditor());
+    }
     // A new folder; renaming it moves the tabs of the files inside.
     QString folder = window.newEntry(root, true);
     QCOMPARE(folder, root + "/New Folder");
     QTRY_VERIFY(inlineEditor() && inlineEditor()->isVisible());
-    QTest::keyClick(inlineEditor(), Qt::Key_Escape);
+    QTest::keyClick(inlineEditor(), Qt::Key_Return);
     write(folder + "/part.tex", "x");
     QVERIFY(window.openSource(folder + "/part.tex"));
     QVERIFY(model->setData(model->index(folder), "parts"));
@@ -2839,9 +2925,109 @@ void Tests::darkPdfPages()
     viewer.viewport()->repaint();
     QCOMPARE(paper(), QColor(Qt::white));
     viewer.setDarkPages(true);
+    QVERIFY(paper().lightness() < 60); // at once, before the page is drawn again
+    viewer.viewport()->repaint();
+    QTRY_VERIFY_WITH_TIMEOUT(viewer.renderingIdle(), 5000);
     QVERIFY(paper().lightness() < 60);
     viewer.setDarkPages(false);
     QCOMPARE(paper(), QColor(Qt::white));
+}
+
+// Dark pages keep the colours of figures, a document reopens where it was left, and jumps can be taken back.
+void Tests::readingPdf()
+{
+    QTemporaryDir dir;
+    const auto make = [&](const QString &name, int pages)
+    {
+        QPdfWriter writer(dir.filePath(name));
+        writer.setPageSize(QPageSize(QPageSize::A5));
+        writer.setResolution(72);
+        QPainter painter(&writer);
+        for (int i = 0; i < pages; ++i)
+        {
+            if (i) writer.newPage();
+            painter.fillRect(0, 0, 420, 595, i ? Qt::white : Qt::blue);
+            painter.drawText(QPointF(60, 80), QString("Page %1").arg(i + 1));
+        }
+        return dir.filePath(name);
+    };
+    const QString longer = make("long.pdf", 30), other = make("other.pdf", 3);
+    Window window;
+    window.resize(1400, 800);
+    window.show();
+    auto *viewer = window.pdfView();
+    QSignalSpy loaded(viewer, &PdfView::documentReady);
+    const auto open = [&](const QString &path)
+    {
+        loaded.clear();
+        window.openPdf(path);
+        return QTest::qWaitFor([&] { return loaded.size() == 1; }, 5000);
+    };
+    QVERIFY(open(longer));
+    viewer->setDarkPages(true);
+    viewer->viewport()->repaint();
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->renderingIdle(), 5000);
+    const QColor blue = viewer->viewport()->grab().toImage().pixelColor(viewer->viewport()->width() / 2, 400);
+    QVERIFY2(blue.blue() > 180 && blue.red() < 60, qPrintable(blue.name()));
+
+    auto *box = window.findChild<QSpinBox *>("pageBox");
+    QVERIFY(box);
+    viewer->setZoom(1.5);
+    viewer->goToPage(17);
+    QCOMPARE(viewer->currentPage(), 17);
+    QVERIFY(open(other));
+    QCOMPARE(viewer->currentPage(), 1);
+    QCOMPARE(box->value(), 1);
+    QCOMPARE(viewer->zoom(), 1.0);
+    QVERIFY(open(longer));
+    QCOMPARE(viewer->currentPage(), 17);
+    QCOMPARE(box->value(), 17);
+    QCOMPARE(viewer->zoom(), 1.5); // each document its own
+    viewer->fitWidth();
+    auto *pane = window.m_pdfPane;
+    for (int i = 0; i < 2; ++i)
+    {
+        pane->hide();
+        QTest::qWait(20);
+        pane->show();
+        QTest::qWait(20);
+        QCOMPARE(viewer->currentPage(), 17);
+    }
+
+    // Zooming keeps the middle of the page in the middle.
+    viewer->setZoom(2);
+    auto *across = viewer->horizontalScrollBar();
+    QVERIFY(across->maximum() > 0);
+    QVERIFY(std::abs(across->value() - across->maximum() / 2) <= 1);
+    viewer->fitWidth();
+    QCOMPARE(viewer->currentPage(), 17);
+    // A copy of the PDF where the user wants it.
+    const QString copy = dir.filePath("handed-in.pdf");
+    window.savePdf(copy);
+    QFile first(longer), second(copy);
+    QVERIFY(first.open(QIODevice::ReadOnly) && second.open(QIODevice::ReadOnly));
+    QCOMPARE(second.readAll(), first.readAll());
+
+    // The page box: the whole number, on Enter; too large means the last page; Escape means no.
+    const auto enter = [&](const QString &text, Qt::Key key)
+    {
+        box->setFocus();
+        box->selectAll();
+        QTest::keyClicks(box, text);
+        QTest::keyClick(box, key);
+    };
+    enter("25", Qt::Key_Return);
+    QCOMPARE(viewer->currentPage(), 25);
+    enter("999", Qt::Key_Return);
+    QCOMPARE(viewer->currentPage(), 30);
+    enter("4", Qt::Key_Escape);
+    QCOMPARE(viewer->currentPage(), 30);
+    QCOMPARE(box->text(), "30");
+    QVERIFY(viewer->goBack());
+    QCOMPARE(viewer->currentPage(), 25);
+    QVERIFY(viewer->goBack());
+    QCOMPARE(viewer->currentPage(), 17);
+    QVERIFY(!viewer->goBack());
 }
 
 void Tests::navigationHistory()
@@ -4076,8 +4262,9 @@ void Tests::agentTerminal()
                "printf '%s\\n' \"$@\" > \"$FOLITEX_FAKE_LOG.args\"\n"
                "pwd > \"$FOLITEX_FAKE_LOG.cwd\"\n"
                "echo \"$TERM\" > \"$FOLITEX_FAKE_LOG.term\"\n"
+               "echo $$ > \"$FOLITEX_FAKE_LOG.pid\"\n"
                "while IFS= read -r line; do\n"
-               "  [ \"$line\" = quit ] && exit 0\n"
+               "  [ \"$line\" = quit ] && exit 130\n"
                "  printf '%s\\n' \"$line\" >> \"$FOLITEX_FAKE_LOG.input\"\n"
                "done\n");
     fake.close();
@@ -4129,15 +4316,26 @@ void Tests::agentTerminal()
     window.askAgent("next question");
     QTRY_COMPARE_WITH_TIMEOUT(read(log + ".input"), QString("first part second part\nnext question\n"), 5000);
 
-    // When the agent exits the panel shows Start again; a new start replaces the old args.
+    // When the agent exits, even with an error, the panel shows Start again and no dialog; a new start replaces the old args.
+    bool asked = false;
+    QTimer watch;
+    connect(&watch, &QTimer::timeout, &watch, [&] { if (auto *dialog = QApplication::activeModalWidget()) { asked = true; dialog->close(); } });
+    watch.start(50);
     window.m_agent->send("quit");
     QTRY_VERIFY_WITH_TIMEOUT(!window.m_agent->running(), 5000);
+    QVERIFY(!asked);
+    const QString ended = read(log + ".pid");
     QCOMPARE(window.m_agent->m_start->text(), QString("Start"));
     window.m_agent->start();
     QTRY_VERIFY_WITH_TIMEOUT(read(log + ".args").isEmpty() || read(log + ".args") == "\n", 5000); // no prompt this time
     QVERIFY(window.m_agent->running());
+    QTRY_VERIFY_WITH_TIMEOUT(read(log + ".pid") != ended && read(log + ".pid").endsWith('\n'), 5000);
+    // In a container nothing may collect an ended orphan, so a zombie counts as ended.
+    auto alive = [&, stat = "/proc/" + read(log + ".pid").trimmed() + "/stat"] { const QString line = read(stat); return !line.isEmpty() && !line.contains(") Z "); };
+    QVERIFY(alive());
     window.m_agent->stop();
     QVERIFY(!window.m_agent->running());
+    QTRY_VERIFY_WITH_TIMEOUT(!alive(), 5000); // the agent itself, not only its shell
     qputenv("PATH", path);
     qunsetenv("FOLITEX_FAKE_LOG");
 #endif
