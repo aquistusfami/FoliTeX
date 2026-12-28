@@ -244,14 +244,14 @@ void Window::checkSpelling()
     if (QString::fromStdString(dictionary.get_dict_encoding()).compare("UTF-8", Qt::CaseInsensitive))
     { QMessageBox::warning(this, "Dictionary", "Choose a UTF-8 dictionary."); return; }
     QSettings().setValue("dictionary", dic);
-    const QString source = Editor::spellingText(editor->toPlainText());
+    const QString source = Editor::spellingText(editor->toPlainText(), editor->typst());
     static const QRegularExpression word(R"(\p{L}[\p{L}\p{M}]*(?:['’]\p{L}[\p{L}\p{M}]*)*)");
     int offset = 0;
     QSet<QString> ignored;
     for (auto it = word.globalMatch(source); it.hasNext();)
     {
         const auto match = it.next();
-        const QString token = match.captured();
+        const QString token = match.captured().normalized(QString::NormalizationForm_C); // dictionaries hold composed letters
         if (ignored.contains(token) || dictionary.spell(token.toStdString())) continue;
         QTextCursor cursor(editor->document());
         cursor.setPosition(match.capturedStart() + offset);
@@ -274,7 +274,7 @@ void Window::checkSpelling()
         else
         {
             cursor.insertText(replacement);
-            offset += replacement.size() - token.size();
+            offset += replacement.size() - match.capturedLength();
         }
     }
     keepStatus("Spell check complete");

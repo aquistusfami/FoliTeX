@@ -79,6 +79,8 @@ private slots:
     void editorAidsAndOutline();
     void typingAids();
     void projectWords();
+    void editorKeys();
+    void editorPlace();
     void listsAndUndo();
     void picturesAndFileNames();
     void pasteIsOneUndoStep();
@@ -913,7 +915,7 @@ void Tests::typingAids()
     set("|"); type("$\\left(a+b\\right)$ x"); QCOMPARE(now(), "$\\left(a+b\\right)$ x|");
     set("|"); type("$\\left[0,1\\right)$ x"); QCOMPARE(now(), "$\\left[0,1\\right)$ x|");
     set("|"); type("\\(a\\) \\[b\\]c"); QCOMPARE(now(), "\\(a\\) \\[b\\]c|");
-    set("|"); type("\\["); key(Qt::Key_Return); type("x"); key(Qt::Key_Return); type("\\]"); QCOMPARE(now(), "\\[\n    x\n    \\]|");
+    set("|"); type("\\["); key(Qt::Key_Return); type("x"); key(Qt::Key_Return); type("\\]"); QCOMPARE(now(), "\\[\n    x\n\\]|");
     set("\\left(\\left(a|\\right)\\right)"); type("\\right)"); QCOMPARE(now(), "\\left(\\left(a\\right)|\\right)");
     // Tab after \left( does not take a leftover suggestion.
     set("|"); QTest::keyClicks(&editor, "$\\left("); key(Qt::Key_Tab); QVERIFY(!editor.toPlainText().contains("\\\\"));
@@ -927,7 +929,7 @@ void Tests::typingAids()
     set("costs \\|"); type("$"); QCOMPARE(now(), "costs \\$|");
     set("% |"); type("$"); QCOMPARE(now(), "% $|");
     set("$a +\nb|"); type("$"); QCOMPARE(now(), "$a +\nb$|");
-    set("\\begin{lstlisting}\n|\n\\end{lstlisting}"); type("$(\\("); QCOMPARE(editor.toPlainText().section('\n', 1, 1), "$(\\()");
+    set("\\begin{lstlisting}\n|\n\\end{lstlisting}"); type("$(\\("); QCOMPARE(editor.toPlainText().section('\n', 1, 1), "$(\\("); // as typed
     set("x|"); editor.selectAll(); type("$"); QCOMPARE(editor.toPlainText(), "$x$");
     set("said|"); editor.selectAll(); type("\""); QCOMPARE(editor.toPlainText(), "``said''");
 
@@ -949,7 +951,7 @@ void Tests::typingAids()
     // Enter closes a new environment, once.
     set("  \\begin{enumerate}[a)]|"); key(Qt::Key_Return);
     QCOMPARE(now(), "  \\begin{enumerate}[a)]\n      \\item |\n  \\end{enumerate}");
-    set("\\begin{quote}|\nx\n\\end{quote}"); key(Qt::Key_Return); QCOMPARE(now(), "\\begin{quote}\n|\nx\n\\end{quote}");
+    set("\\begin{quote}|\nx\n\\end{quote}"); key(Qt::Key_Return); QCOMPARE(now(), "\\begin{quote}\n    |\nx\n\\end{quote}");
 
     // Typed in full, the closing brace ends the suggestions: Enter used to accept one and write iitemize.
     set("|"); QTest::keyClicks(&editor, "\\begin{itemize"); QVERIFY(completer->popup()->isVisible());
@@ -966,7 +968,7 @@ void Tests::typingAids()
     set("\\begin{tabular}{l|r}\n\\end{tabular}"); // the bar of the column specification is the cursor mark here
     key(Qt::Key_End); key(Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(now(), "\\begin{tabular}{lr}\n    | &  \\\\\n\\end{tabular}");
-    type("a"); key(Qt::Key_Tab); type("b"); key(Qt::Key_Tab); key(Qt::Key_Tab); type("c");
+    type("a"); key(Qt::Key_Tab); type("b"); key(Qt::Key_Tab); type("c");
     QCOMPARE(now(), "\\begin{tabular}{lr}\n    a & b \\\\\n    c| &  \\\\\n\\end{tabular}");
     key(Qt::Key_Escape); key(Qt::Key_Backtab); QCOMPARE(editor.textCursor().selectedText(), "b");
     key(Qt::Key_Tab); QCOMPARE(editor.textCursor().selectedText(), "c");
@@ -1051,13 +1053,13 @@ void Tests::projectWords()
     QCOMPARE(completer->completionCount(), 1);
     QCOMPARE(completer->currentCompletion(), "deaton");
     completer->popup()->hide();
-    // A comma after an accepted key goes on inside the argument.
+    // A comma after an accepted key belongs to the sentence; inside the braces it goes on with the next key.
     editor->insertPlainText("dea}");
     editor->moveCursor(QTextCursor::PreviousCharacter);
     QTest::keyClick(editor, Qt::Key_Space, Qt::ControlModifier);
     QTest::keyClick(completer->popup(), Qt::Key_Return);
     QTest::keyClicks(editor, ",");
-    QVERIFY2(editor->toPlainText().endsWith("\\cite{deaton,}"), qPrintable(editor->toPlainText()));
+    QVERIFY2(editor->toPlainText().endsWith("\\cite{deaton},"), qPrintable(editor->toPlainText()));
     completer->popup()->hide();
     editor->moveCursor(QTextCursor::End);
     // Prose with a percent sign loses its end in the PDF: say so. LaTeX is left alone.
@@ -1094,6 +1096,179 @@ void Tests::projectWords()
 }
 
 // Tab, Shift+Tab and Shift+Enter in lists, and one undo step for everything the editor writes.
+// One line per key and place: the text before with | as the cursor, the keys, the text after.
+void Tests::editorKeys()
+{
+    Editor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    auto *completer = editor.findChild<QCompleter *>();
+    const auto now = [&] { return editor.toPlainText().insert(editor.textCursor().position(), '|'); };
+    const auto set = [&](QString text, bool typst = false)
+    {
+        editor.document()->setProperty("typst", typst);
+        const int at = int(text.indexOf('|'));
+        editor.setPlainText(text.remove(at, 1));
+        auto cursor = editor.textCursor();
+        cursor.setPosition(at);
+        editor.setTextCursor(cursor);
+    };
+    // ⏎ Enter, ⇧ Shift+Enter, → Tab, ← Shift+Tab, ⌫ Backspace, ↶ undo, ↷ redo, ␣ Ctrl+Space, ⎋ Escape
+    const auto press = [&](const QString &keys)
+    {
+        for (QChar c : keys)
+        {
+            QWidget *target = completer->popup()->isVisible() ? static_cast<QWidget *>(completer->popup()) : &editor;
+            switch (c.unicode())
+            {
+            case u'⏎': QTest::keyClick(target, Qt::Key_Return); break;
+            case u'⇧': QTest::keyClick(target, Qt::Key_Return, Qt::ShiftModifier); break;
+            case u'→': QTest::keyClick(target, Qt::Key_Tab); break;
+            case u'←': QTest::keyClick(target, Qt::Key_Backtab, Qt::ShiftModifier); break;
+            case u'⌫': QTest::keyClick(target, Qt::Key_Backspace); break;
+            case u'↶': QTest::keyClick(target, Qt::Key_Z, Qt::ControlModifier); break;
+            case u'↷': QTest::keyClick(target, Qt::Key_Y, Qt::ControlModifier); break;
+            case u'␣': QTest::keyClick(target, Qt::Key_Space, Qt::ControlModifier); break;
+            case u'⎋': QTest::keyClick(target, Qt::Key_Escape); break;
+            default: QTest::sendKeyEvent(QTest::Click, target, Qt::Key_unknown, QString(c), Qt::NoModifier);
+            }
+        }
+    };
+    struct Case { const char *from; const char *keys; const char *to; };
+    const Case latex[] = {
+        // Tables: a cell reached with Tab is selected; Shift+Enter keeps it and starts a row.
+        {"\\begin{tabular}{lll}\n  |A & B & C \\\\\n\\end{tabular}", "→⇧", "\\begin{tabular}{lll}\n  A & B & C \\\\\n  | &  &  \\\\\n\\end{tabular}"},
+        {"\\begin{align}\n  x &= 1|\n\\end{align}", "⇧a→= 2", "\\begin{align}\n  x &= 1 \\\\\n  a & = 2|\n\\end{align}"},
+        {"\\begin{tabular}{l S[table-format=2.2] *{2}{c}}|\n\\end{tabular}", "⇧", "\\begin{tabular}{l S[table-format=2.2] *{2}{c}}\n    | &  &  &  \\\\\n\\end{tabular}"},
+        {"\\begin{longtable}{ll}\n  A & B| \\\\\n  \\endhead\n  c & d \\\\\n\\end{longtable}", "→x", "\\begin{longtable}{ll}\n  A & B \\\\\n  \\endhead\n  x| & d \\\\\n\\end{longtable}"},
+        {"\\begin{tabular}{ll}\n  a & b \\\\|\n\\end{tabular}", "←x", "\\begin{tabular}{ll}\n  a & x| \\\\\n\\end{tabular}"},
+        {"\\begin{gather}\n  x|\n\\end{gather}", "⇧", "\\begin{gather}\n  x \\\\\n  |\n\\end{gather}"},
+        // Lists.
+        {"\\begin{description}\n  \\item[A] b|\n\\end{description}", "⏎⏎", "\\begin{description}\n  \\item[A] b\n\\end{description}\n|"},
+        {"\\begin{description}\n  \\item[A|]\n\\end{description}", "⇧", "\\begin{description}\n  \\item[A]\n  |\n\\end{description}"},
+        {"\\begin{itemize}\n  \\item a\n  second line|\n\\end{itemize}", "⏎", "\\begin{itemize}\n  \\item a\n  second line\n  \\item |\n\\end{itemize}"},
+        {"\\begin{itemize}\n  \\item a\n  \\item b|\n\\end{document}", "→", "\\begin{itemize}\n  \\item a\n  \\begin{itemize}\n    \\item b|\n  \\end{itemize}\n\\end{document}"},
+        {"\\begin{itemize}\n    \\item a\n    \\begin{itemize}\n        \\setlength{\\itemsep}{0pt}\n        \\item b|\n    \\end{itemize}\n\\end{itemize}", "←", "\\begin{itemize}\n    \\item a\n        \\setlength{\\itemsep}{0pt}\n    \\item b|\n\\end{itemize}"},
+        {"\\begin{tasks}(2)|", "⏎", "\\begin{tasks}(2)\n    \\task |\n\\end{tasks}"},
+        // Marks: Shift+Tab goes back, a closing brace typed by hand does not lose the next mark.
+        {"|", "\\fra⏎a→b←", "\\frac{a|}{b}"},
+        {"|", "\\fra⏎\\sqr⏎x}→", "\\frac{\\sqrt{x}}{|}"},
+        {"|", "\\fra⏎\\left(x\\right)→", "\\frac{\\left(x\\right)}{|}"},
+        // Suggestions stay out of the way.
+        {"\\begin{tabular}{ll}\n  a & \\frac| \\\\\n\\end{tabular}", "␣⇧", "\\begin{tabular}{ll}\n  a & \\frac \\\\\n  | &  \\\\\n\\end{tabular}"},
+        {"Hello |", "\\sect↶⏎", "Hello \n|"},
+        {"% TODO |", "\\fra⏎", "% TODO \\fra\n|"},
+        {"\\begin{verbatim}\n|\n\\end{verbatim}", "{\\fra⏎", "\\begin{verbatim}\n{\\fra\n|\n\\end{verbatim}"},
+        {"|", "\\alph⏎⏎", "\\alpha\n|"},
+        {"\\label{eq:a}\n\\ref{eq|old}", "␣⏎", "\\label{eq:a}\n\\ref{eq:a}|"},
+        {"\\begin{ite|}\n  \\item a\n\\end{itemize}", "␣⏎", "\\begin{itemize}|\n  \\item a\n\\end{itemize}"},
+        // Undo and redo: one step per command, the cursor where it was.
+        {"\\begin{itemize}\n  \\item a\n  \\item b|\n\\end{itemize}", "→↶", "\\begin{itemize}\n  \\item a\n  \\item b|\n\\end{itemize}"},
+        {"\\begin{itemize}\n  \\item a\n  \\item b|\n\\end{itemize}", "→↶↷", "\\begin{itemize}\n  \\item a\n  \\begin{itemize}\n    \\item b|\n  \\end{itemize}\n\\end{itemize}"},
+        {"|", "\\(x\\)↶", "\\(x\\|\\)"},
+        // Halves written ahead go together.
+        {"|", "\\[⌫", "|"},
+        {"|", "\\left\\{⌫", "|"},
+        {"|", "$$[0,1)$$", "$$[0,1)$$|"},
+        {"|", "\\[⏎x⏎\\]", "\\[\n    x\n\\]|"},
+    };
+    for (const Case &c : latex)
+    {
+        set(c.from);
+        press(c.keys);
+        QVERIFY2(now() == QString::fromUtf8(c.to), qPrintable(QString("%1  +  %2  gave\n%3").arg(QString::fromUtf8(c.from), QString::fromUtf8(c.keys), now())));
+        press("⎋");
+    }
+    const Case typst[] = {
+        {"- a|", "⏎b", "- a\n- b|"},
+        {"1. a|", "⏎", "1. a\n2. |"},
+        {"- a\n- |", "⏎", "- a\n|"},
+        {"+ a|", "⇧b", "+ a\n  b|"},
+        {"$\n  x = 1\n|", "$", "$\n  x = 1\n$|"},
+        {"|", "$50%$", "$50%$|"},
+        {"// see |", "#le⏎", "// see #le\n|"},
+        {"\\begin{itemize}\n  \\item a|", "⇧", "\\begin{itemize}\n  \\item a\n  |"},
+    };
+    for (const Case &c : typst)
+    {
+        set(c.from, true);
+        press(c.keys);
+        QVERIFY2(now() == QString::fromUtf8(c.to), qPrintable(QString("Typst: %1  +  %2  gave\n%3").arg(QString::fromUtf8(c.from), QString::fromUtf8(c.keys), now())));
+        press("⎋");
+    }
+    QCOMPARE(Editor::spellingText("50% of #let it // no\nword", true).simplified(), "50% of it word");
+
+    set("\\begin{tabular}{ll}\n  a & b|\n\\end{tabular}");
+    QTest::keyClick(&editor, Qt::Key_Tab, Qt::ShiftModifier); // not turned into Backtab by the system
+    QCOMPARE(editor.textCursor().selectedText(), "a");
+
+    // An input method that commits while suggestions are open closes them, so Enter does not replace its text.
+    set("|");
+    press("\\sect");
+    QVERIFY(completer->popup()->isVisible());
+    QInputMethodEvent commit;
+    commit.setCommitString("tiếng");
+    QCoreApplication::sendEvent(&editor, &commit);
+    QVERIFY(!completer->popup()->isVisible());
+    press("⏎");
+    QCOMPARE(now(), "\\secttiếng\n|");
+
+    // Copied cells: rows inside a table, a quote that is only an inch sign, wide characters.
+    set("\\begin{tabular}{ll}\n  a & b \\\\|\n\\end{tabular}");
+    QVERIFY(editor.insertCells({{"c", "d"}}));
+    QCOMPARE(now(), "\\begin{tabular}{ll}\n  a & b \\\\\n  c & d \\\\|\n\\end{tabular}");
+    QCOMPARE(Editor::cellsOf("TV\t\"27 inch\nPC\t10"), (QList<QStringList>{{"TV", "\"27 inch"}, {"PC", "10"}}));
+    set("\\begin{tabular}{ll}\n  tie\u0302\u0301ng & x \\\\\n  abcdefg| & y \\\\\n\\end{tabular}");
+    QVERIFY(editor.alignColumns());
+    QCOMPARE(editor.document()->findBlockByNumber(1).text(), "  tie\u0302\u0301ng   & x \\\\");
+}
+
+// What changes the layout must not lose the place, and folds must not hide an edit.
+void Tests::editorPlace()
+{
+    Editor editor;
+    editor.resize(700, 500);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    QString text;
+    for (int i = 0; i < 300; ++i) text += QString("Paragraph %1 is long enough to take more than one line when the text is wrapped in this narrow window.\n").arg(i);
+    editor.setPlainText(text);
+    editor.goToLine(200);
+    QCoreApplication::processEvents();
+    const auto visible = [&] { return editor.viewport()->rect().contains(editor.cursorRect()) && editor.lineNumber() == 200; };
+    QVERIFY(visible());
+    editor.setWordWrap(!editor.wordWrap()); QCoreApplication::processEvents(); QVERIFY(visible());
+    editor.setWordWrap(!editor.wordWrap()); QCoreApplication::processEvents(); QVERIFY(visible());
+    editor.resize(420, 300); QCoreApplication::processEvents(); QVERIFY(visible());
+    QFont font = editor.font(); font.setPointSizeF(font.pointSizeF() + 6);
+    editor.setEditorFont(font); QCoreApplication::processEvents(); QVERIFY(visible());
+    editor.hide(); editor.resize(700, 400); editor.show(); QCoreApplication::processEvents(); QVERIFY(visible());
+    QVERIFY(editor.replaceAll("Paragraph", "A much longer beginning of the paragraph", {}) == 300); QCoreApplication::processEvents(); QVERIFY(visible());
+    editor.undoText(); QCoreApplication::processEvents(); QVERIFY(visible());
+    // A wheel still rolling does not fight a key.
+    QWheelEvent wheel(QPointF(50, 50), editor.viewport()->mapToGlobal(QPointF(50, 50)), {}, {0, 240}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(editor.viewport(), &wheel);
+    QTest::keyClick(&editor, Qt::Key_Home, Qt::ControlModifier);
+    QTest::qWait(200);
+    QCOMPARE(editor.verticalScrollBar()->value(), 0);
+
+    editor.setPlainText("\\section{One}\nbody\nlast\n\\section{Two}\nend");
+    editor.goToLine(1);
+    editor.toggleFold(0);
+    editor.moveCursor(QTextCursor::EndOfBlock);
+    QTest::keyClick(&editor, Qt::Key_Delete);
+    QVERIFY(!editor.isFolded(0)); // the joined line is in sight
+    editor.undoText();
+    editor.goToLine(1);
+    editor.toggleFold(0);
+    editor.toggleComment();
+    QVERIFY(!editor.isFolded(0));
+    editor.setPlainText("  % one\n\n  % two");
+    editor.selectAll();
+    editor.toggleComment();
+    QCOMPARE(editor.toPlainText(), "  one\n\n  two");
+}
+
 void Tests::listsAndUndo()
 {
     Editor editor;
@@ -1155,25 +1330,26 @@ void Tests::listsAndUndo()
     const auto type = [&](const QString &text) { return [&editor, text] { QTest::keyClicks(&editor, text); }; };
     const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier), enter = key(Qt::Key_Return);
 
-    const QString nested = "\\begin{itemize}\n  \\item one\n    \\begin{itemize}\n      \\item tw|o\n    \\end{itemize}\n\\end{itemize}";
+    const QString nested = "\\begin{itemize}\n  \\item one\n  \\begin{itemize}\n    \\item tw|o\n  \\end{itemize}\n\\end{itemize}";
     const QString flat = "\\begin{itemize}\n  \\item one\n  \\item tw|o\n\\end{itemize}";
     ROUND("nest", flat, nested, tab);
     ROUND("unnest", nested, flat, back);
-    ROUND("first item only indents", "\\begin{itemize}\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item     |\n\\end{itemize}", tab);
+    ROUND("the first item cannot go in", "\\begin{itemize}\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item |\n\\end{itemize}", tab, 0);
     ROUND("nest joins the list above",
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item c|\n    more\n  \\item d\n\\end{itemize}",
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item c|\n        more\n    \\end{itemize}\n  \\item d\n\\end{itemize}", tab);
     ROUND("unnest from the middle",
         "\\begin{itemize}\n  \\item a\n    \\begin{enumerate}[i.]\n      \\item b\n      \\item |c\n      \\item d\n    \\end{enumerate}\n\\end{itemize}",
-        "\\begin{itemize}\n  \\item a\n    \\begin{enumerate}[i.]\n      \\item b\n    \\end{enumerate}\n  \\item |c\n    \\begin{enumerate}[i.]\n      \\item d\n    \\end{enumerate}\n\\end{itemize}", back);
+        "\\begin{itemize}\n  \\item a\n    \\begin{enumerate}[i.]\n      \\item b\n    \\end{enumerate}\n  \\item |c\n  \\begin{enumerate}[i.]\n    \\item d\n  \\end{enumerate}\n\\end{itemize}", back);
     ROUND("empty item leaves the inner list",
         "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n      \\item |\n    \\end{itemize}\n\\end{itemize}",
-        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item |\n\\end{itemize}", next);
-    ROUND("empty item leaves the list", "  \\begin{itemize}\n    \\item a\n    \\item |\n  \\end{itemize}\nx", "  \\begin{itemize}\n    \\item a\n  \\end{itemize}\n  |\nx", next);
+        "\\begin{itemize}\n  \\item a\n    \\begin{itemize}\n      \\item b\n    \\end{itemize}\n  \\item |\n\\end{itemize}", enter);
+    ROUND("empty item leaves the list", "  \\begin{itemize}\n    \\item a\n    \\item |\n  \\end{itemize}\nx", "  \\begin{itemize}\n    \\item a\n  \\end{itemize}\n  |\nx", enter);
     ROUND("next item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", enter);
     ROUND("line in an item", "\\begin{itemize}\n  \\item a|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |\n\\end{itemize}", next);
-    ROUND("next item after a second line", "\\begin{itemize}\n  \\item a\n  b|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  b\n  \\item |\n\\end{itemize}", next);
-    ROUND("break an item", "\\begin{itemize}\n  \\item a|b\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |b\n\\end{itemize}", enter);
+    ROUND("next item after a second line", "\\begin{itemize}\n  \\item a\n  b|\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  b\n  \\item |\n\\end{itemize}", enter);
+    ROUND("break an item", "\\begin{itemize}\n  \\item a|b\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  |b\n\\end{itemize}", next);
+    ROUND("two items from one", "\\begin{itemize}\n  \\item a|b\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n  \\item |b\n\\end{itemize}", enter);
     ROUND("Enter leaves the list", "\\begin{itemize}\n  \\item a\n  \\item |\n\\end{itemize}", "\\begin{itemize}\n  \\item a\n\\end{itemize}\n|", enter);
     ROUND("next labelled item", "\\begin{description}\n  \\item[a] b|\n\\end{description}", "\\begin{description}\n  \\item[a] b\n  \\item[|] \n\\end{description}", enter);
     // Tab in the other environments: spaces up to the next column, whole selected lines, cells.
@@ -2567,46 +2743,46 @@ void Tests::fontThemeAndTemplates()
 void Tests::continueList()
 {
     Editor editor;
-    auto shiftEnter = [&] { QTest::keyClick(&editor, Qt::Key_Return, Qt::ShiftModifier); };
+    auto enter = [&] { QTest::keyClick(&editor, Qt::Key_Return); };
     editor.setPlainText("\\begin{itemize}\n  \\item first");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QTest::keyClicks(&editor, "second");
     QCOMPARE(editor.toPlainText(), "\\begin{itemize}\n  \\item first\n  \\item second");
     // From the continuation line of a long item, and with \task (tasks package).
     editor.setPlainText("\\begin{tasks}\n\\task one\n    more of one");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QCOMPARE(editor.toPlainText(), "\\begin{tasks}\n\\task one\n    more of one\n\\task ");
     // Nested lists: after an inner list, the outer list continues.
     editor.setPlainText("\\begin{enumerate}\n  \\item outer\n    \\begin{itemize}\n      \\item inner\n    \\end{itemize}\n    rest of outer");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QVERIFY(editor.toPlainText().endsWith("rest of outer\n  \\item "));
     // Inside the inner list it continues the inner one.
     editor.setPlainText("\\begin{enumerate}\n  \\item outer\n    \\begin{itemize}\n      \\item inner");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QVERIFY(editor.toPlainText().endsWith("\\item inner\n      \\item "));
     // An environment opened and closed on the item's own line does not hide that item.
     editor.setPlainText("\\begin{itemize}\n  \\item see \\begin{math}x\\end{math}");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QVERIFY(editor.toPlainText().endsWith("\\end{math}\n  \\item "));
     // A commented-out \end does not close the list.
     editor.setPlainText("\\begin{itemize}\n  \\item one\n  % \\end{itemize}\n  more");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QVERIFY(editor.toPlainText().endsWith("more\n  \\item "));
     // Right after \begin{itemize}: its first item, one level deeper.
     editor.setPlainText("  \\begin{itemize}");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
-    QCOMPARE(editor.toPlainText(), "  \\begin{itemize}\n    \\item ");
+    enter();
+    QCOMPARE(editor.toPlainText(), "  \\begin{itemize}\n      \\item \n  \\end{itemize}");
     // Outside a list it is a plain newline that keeps the indentation (no U+2028).
     editor.setPlainText("\\begin{center}\n  text");
     editor.moveCursor(QTextCursor::End);
-    shiftEnter();
+    enter();
     QCOMPARE(editor.toPlainText(), "\\begin{center}\n  text\n  ");
 }
 

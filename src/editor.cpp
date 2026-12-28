@@ -104,8 +104,8 @@ static const QStringList builtinCommands = {
     "\\supseteq", "\\in", "\\notin", "\\ni", "\\cup", "\\cap", "\\setminus", "\\emptyset", "\\varnothing",
     "\\forall", "\\exists", "\\neg", "\\land", "\\lor", "\\implies", "\\iff", "\\to", "\\mapsto",
     "\\rightarrow", "\\leftarrow", "\\Rightarrow", "\\Leftarrow", "\\Leftrightarrow", "\\leftrightarrow",
-    "\\uparrow", "\\downarrow", "\\left(", "\\right)", "\\left[", "\\right]", "\\left\\{", "\\right\\}",
-    "\\left|", "\\right|", "\\langle", "\\rangle", "\\lfloor", "\\rfloor", "\\lceil", "\\rceil",
+    "\\uparrow", "\\downarrow", "\\left(•\\right)", "\\right)", "\\left[•\\right]", "\\right]", "\\left\\{•\\right\\}", "\\right\\}",
+    "\\left|•\\right|", "\\right|", "\\langle", "\\rangle", "\\lfloor", "\\rfloor", "\\lceil", "\\rceil",
     "\\mathrm{•}", "\\mathbf{•}", "\\mathit{•}", "\\mathsf{•}", "\\mathtt{•}", "\\mathcal{•}", "\\mathbb{•}",
     "\\mathfrak{•}", "\\boldsymbol{•}", "\\operatorname{•}", "\\text{•}", "\\hat{•}", "\\widehat{•}", "\\bar{•}",
     "\\overline{•}", "\\tilde{•}", "\\widetilde{•}", "\\vec{•}", "\\dot{•}", "\\ddot{•}", "\\overbrace{•}^{•}",
@@ -287,8 +287,23 @@ QString maskedSource(const QString &text, bool keepComments)
     return out;
 }
 
-QString Editor::spellingText(const QString &text)
+QString Editor::spellingText(const QString &text, bool typst)
 {
+    if (typst)
+    {
+        QStringList lines = text.split('\n');
+        int state = 0;
+        static const QRegularExpression code(R"(#[-\w.]+|@[-\w:]+|<[-\w:]+>)");
+        for (QString &line : lines)
+        {
+            const auto blank = [&line](int from, int to) { line.replace(from, to - from, QString(to - from, ' ')); };
+            QList<std::pair<int, int>> parts;
+            state = typstLine(line, state, [&](int from, int to, int) { parts << std::pair{from, to}; });
+            for (const auto &[from, to] : parts) blank(from, to);
+            for (auto m = code.match(line); m.hasMatch(); m = code.match(line)) blank(int(m.capturedStart()), int(m.capturedEnd()));
+        }
+        return lines.join('\n');
+    }
     QString source = maskedSource(text);
     static const QRegularExpression skip(
         R"(\\begin\{(equation\*?|align\*?|gather\*?|math|displaymath)\}[\s\S]*?\\end\{\1\}|\\(?:label|[a-zA-Z]*[rR]ef|[a-zA-Z]*[cC]ite[a-zA-Z]*|includegraphics|url|input|include|begin|end|usepackage|documentclass|bibliography|addbibresource)\*?\s*(?:\[[^\]]*\]\s*)*\{[^{}]*\}|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\\\$|(\${1,2})(?:\\.|[^$\\])*?\2|\\[a-zA-Z@]+)");
@@ -714,6 +729,93 @@ void Editor::setTypst(bool on)
 }
 
 bool rawText(const QTextBlock &block) { return modeBefore(block) == Verbatim; }
+
+// One line of Typst: part(from, to, kind) gets its comments, raw text, strings and formulas; the result is the
+// state at the end, which the next line starts with. The kinds that are open there also go to *open.
+int typstLine(const QString &text, int state, const std::function<void(int, int, int)> &part, int *open)
+{
+    const int n = int(text.size());
+    int math = 0, from = 0, i = 0;
+    const auto found = [&](int start, int end, int kind) { if (part && end > start) part(start, end, kind); };
+    while (i < n)
+    {
+        if (state & (TypstComment | TypstRaw))
+        {
+            const QString close = state & TypstComment ? "*/" : "```";
+            const int end = int(text.indexOf(close, i));
+            if (end < 0) break;
+            i = end + int(close.size());
+            found(from, i, state & (TypstComment | TypstRaw));
+            state &= ~(TypstComment | TypstRaw);
+            math = i;
+            continue;
+        }
+        const QChar c = text[i];
+        const auto rest = QStringView(text).mid(i, 3);
+        int kind = 0, end = n;
+        if (rest.startsWith(u"/*") || rest == u"```")
+        {
+            if (state & TypstMath) found(math, i, TypstMath);
+            from = i;
+            state |= c == '/' ? TypstComment : TypstRaw;
+            i += c == '/' ? 2 : 3;
+            continue;
+        }
+        if (rest.startsWith(u"//") && (i == 0 || text[i - 1] != ':')) kind = TypstComment;
+        else if (c == '`') { kind = TypstRaw; end = int(text.indexOf('`', i + 1)); }
+        else if (c == '"' && ((state & TypstMath) || text.left(i).contains('#')))
+        {
+            kind = TypstString;
+            for (end = i + 1; end < n && text[end] != '"'; ++end) if (text[end] == '\\') ++end;
+            if (end >= n) end = -1;
+        }
+        if (kind)
+        {
+            const bool cut = end < 0 || kind == TypstComment;
+            if (state & TypstMath) found(math, i, TypstMath);
+            math = cut ? n : end + 1;
+            found(i, math, kind);
+            if (cut && open) *open = kind | state;
+            if (cut) return state;
+            i = math;
+            continue;
+        }
+        if (c == '\\') ++i;
+        else if (c == '$' && (state & TypstMath)) { found(math, i + 1, TypstMath); state &= ~TypstMath; }
+        else if (c == '$') { math = i; state |= TypstMath; }
+        ++i;
+    }
+    if (state & (TypstComment | TypstRaw)) found(from, n, state & (TypstComment | TypstRaw));
+    else if (state & TypstMath) found(math, n, TypstMath);
+    if (open) *open = state;
+    return state;
+}
+
+int typstAt(const QTextBlock &block, int column)
+{
+    int open = 0;
+    typstLine(block.text().left(column), std::max(0, block.previous().userState()) & 7, {}, &open);
+    return open;
+}
+
+// Text that is not read as markup: verbatim, \\verb|…| and comments.
+bool Editor::rawAt(int position) const
+{
+    const auto block = document()->findBlock(position);
+    QString before = block.text().left(position - block.position());
+    if (typst()) return typstAt(block, int(before.size())) & (TypstComment | TypstRaw | TypstString);
+    if (rawText(block)) return true;
+    static const QRegularExpression verb(R"(\\(?:verb|lstinline(?:\[[^\]]*\])?)\*?([^A-Za-z\s*{\[]).*?(\1|$))"), begin(R"(\\begin\s*\{([^{}]+)\})");
+    for (auto it = verb.globalMatch(before); it.hasNext();)
+    {
+        const auto m = it.next();
+        if (!m.capturedLength(2)) return true;
+        before.replace(m.capturedStart(), m.capturedLength(), QString(m.capturedLength(), ' '));
+    }
+    if (codeOf(before).size() < before.size()) return true;
+    const auto m = begin.match(before);
+    return m.hasMatch() && verbatimEnvironments.contains(m.captured(1)) && !before.contains("\\end{" + m.captured(1));
+}
 bool dollarMathOpen(const QTextBlock &block) { return modeBefore(block) == InlineMath && !block.text().trimmed().isEmpty(); }
 
 void LatexHighlighter::highlightBlock(const QString &text)
@@ -722,13 +824,16 @@ void LatexHighlighter::highlightBlock(const QString &text)
     if (document()->property("typst").toBool())
     {
         static const QRegularExpression token(
-            R"((//.*$)|(^=+\s+.*$)|("[^"]*")|(\$[^$]*\$)|(#[-\w]+)|(@[-\w:]+|<[-\w:]+))");
+            R"((^=+\s+.*$)|(#[-\w]+)|(@[-\w:]+|<[-\w:]+>?))");
         for (auto it = token.globalMatch(text); it.hasNext();)
         {
             auto m = it.next();
-            setFormat(m.capturedStart(), m.capturedLength(), m.hasCaptured(1) ? f.comment :
-                m.hasCaptured(2) ? f.heading : m.hasCaptured(4) ? f.math : m.hasCaptured(5) ? f.command : f.key);
+            setFormat(m.capturedStart(), m.capturedLength(), m.hasCaptured(1) ? f.heading : m.hasCaptured(2) ? f.command : f.key);
         }
+        setCurrentBlockState(typstLine(text, std::max(0, previousBlockState()) & 7, [&](int from, int to, int kind)
+        {
+            setFormat(from, to - from, kind == TypstComment ? f.comment : kind == TypstMath ? f.math : f.key);
+        }));
         return;
     }
     int state = std::max(0, previousBlockState());
@@ -935,6 +1040,17 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
         m_indentFrom = m_indentFrom < 0 ? from : std::min(m_indentFrom, from);
         m_indentTo = std::max(m_indentTo, to);
     });
+    m_settle.setSingleShot(true);
+    connect(&m_settle, &QTimer::timeout, this, [this]
+    {
+        settle();
+        // Suggestions for text that is no longer in front of the cursor.
+        if (m_completion->popup()->isVisible() && !textCursor().block().text().left(textCursor().positionInBlock()).endsWith(m_completion->completionPrefix())) m_completion->popup()->hide();
+    });
+    connect(document(), &QTextDocument::modificationChanged, this, [this](bool on) { if (!on) m_savedText = qHash(toPlainText()); });
+    connect(this, &QTextEdit::cursorPositionChanged, this, [this] { m_settle.start(0); });
+    connect(this, &QTextEdit::selectionChanged, this, [this] { m_settle.start(0); });
+    connect(document(), &QTextDocument::contentsChanged, this, [this] { if (!m_inUndoRedo && !m_inApplyWrapIndent) m_edited = true; m_settle.start(0); });
     m_selectionBar = new QFrame(viewport());
     m_selectionBar->setObjectName("selectionBar");
     auto *barLayout = new QHBoxLayout(m_selectionBar);
@@ -1015,15 +1131,33 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
 void Editor::complete(const QString &text)
 {
     auto cursor = textCursor();
+    const QString prefix = m_completion->completionPrefix();
+    m_completion->popup()->hide();
+    if (cursor.hasSelection() || !cursor.block().text().left(cursor.positionInBlock()).endsWith(prefix)) return; // the text changed under the list
     cursor.beginEditBlock(); // one undo gives back what was typed
     auto step = qScopeGuard([this, cursor, top = verticalScrollBar()->value()]() mutable { cursor.endEditBlock(); keepView(top); });
-    cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, m_completion->completionPrefix().size());
+    cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, prefix.size());
     cursor.removeSelectedText();
+    if (m_context != Context::Command)
+    {
+        // Within a name the rest of it is replaced too.
+        static const QRegularExpression rest(R"(^[^\s{}\[\],\\%&$~]+(?=[},]))");
+        cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, int(rest.match(cursor.block().text().mid(cursor.positionInBlock())).capturedLength()));
+        cursor.removeSelectedText();
+    }
     bool closed = document()->characterAt(cursor.position()) == '}';
     if (m_context == Context::Command)
     {
         setTextCursor(cursor);
+        if (document()->characterAt(cursor.position()) == '{' && text.contains("{\u2022}")) // it has its argument
+        {
+            cursor.insertText(text.left(text.indexOf('{')));
+            cursor.movePosition(QTextCursor::Right);
+            setTextCursor(cursor);
+            return;
+        }
         insertTemplate(text);
+        if (!text.contains(placeholderMark)) return;
         // \begin{, \ref{, \cite{, \input{ …: straight on to what goes inside.
         QTimer::singleShot(0, this, [this, text, at = textCursor().position()]
         {
@@ -1037,28 +1171,38 @@ void Editor::complete(const QString &text)
         setTextCursor(cursor);
         int arguments = text.indexOf(QRegularExpression(R"([{\[<])"));
         QString name = arguments < 0 ? text : text.left(arguments);
+        const QString source = maskedSource(toPlainText());
+        if (closed && source.count("\\end{" + name + "}") > source.count("\\begin{" + name + "}")) // the name of an environment that is there
+        {
+            cursor.insertText(name + "}");
+            setTextCursor(cursor);
+            return;
+        }
         insertTemplate(name + "}" + (arguments < 0 ? QString() : text.mid(arguments)) + "\n" + environmentSkeleton(name) + "\n\\end{" + name + "}");
+        if (!name.startsWith("figure")) endSnippetInside();
         // The figure's file.
         QTimer::singleShot(0, this, [this, at = textCursor().position()] { if (textCursor().position() == at) updateCompletion(false); });
         return;
     }
     cursor.insertText(text);
     if (closed) cursor.movePosition(QTextCursor::Right);
-    if (closed && m_context == Context::Citation) m_citeEnd = cursor.position();
     setTextCursor(cursor);
 }
 
 void Editor::insertTemplate(QString text)
 {
+    m_completion->popup()->hide();
     if (typst())
     {
         static const QHash<QString, QString> templates{
             {"\\textbf{•}", "*•*"}, {"\\textit{•}", "_•_"}, {"\\emph{•}", "_•_"},
             {"\\underline{•}", "#underline[•]"}, {"\\texttt{•}", "`•`"}, {"\\textsc{•}", "#smallcaps[•]"},
-            {"\\\\\n", "\\ \n"}, {"\\[\n•\n\\]", "$ • $"}, {"\\begin{equation}\n•\n\\end{equation}", "$ • $"},
+            {"\\\\\n", "\\ \n"}, {"\\[\n    •\n\\]", "$ • $"}, {"\\begin{equation}\n    •\n\\end{equation}", "$ • $"},
+            {"\\begin{figure}[ht]\n" + figure("•") + "\n\\end{figure}", "#figure(\n  image(\"•\", width: 80%),\n  caption: [•],\n)"},
             {"_{•}", "_(•)"}, {"^{•}", "^(•)"}, {"\\frac{•}{•}", "frac(•, •)"},
             {"\\dfrac{•}{•}", "frac(•, •)"}, {"\\sqrt{•}", "sqrt(•)"}, {"\\item ", "- "}};
         text = templates.value(text, text);
+        if (text.startsWith('\\') && text != "\\ \n") { emit notice("That command is for LaTeX files"); return; }
     }
     auto cursor = textCursor();
     QString selected = cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
@@ -1083,8 +1227,12 @@ void Editor::insertTemplate(QString text)
     }
     // Inside another snippet, Tab goes on to that one's next mark afterwards.
     const bool nested = m_placeholder >= 0 && m_placeholder + 1 < m_placeholders.size()
-        && cursor.selectionEnd() >= m_placeholders[m_placeholder].position() && cursor.selectionEnd() <= m_placeholders[m_placeholder + 1].position();
+        && cursor.selectionStart() >= (m_placeholder > 0 ? m_placeholders[m_placeholder - 1].position() : m_placeholders[0].block().position()) && cursor.selectionEnd() <= m_placeholders[m_placeholder + 1].position();
+    const int top = verticalScrollBar()->value();
+    auto step = qScopeGuard([this, top] { keepView(top); });
+    cursor.beginEditBlock(); // not one undo step with the words typed before it
     cursor.insertText(plain);
+    cursor.endEditBlock();
     int start = cursor.position() - plain.size();
     setTextCursor(cursor);
     if (!nested)
@@ -1106,8 +1254,14 @@ void Editor::insertTemplate(QString text)
 
 bool Editor::jumpPlaceholder(int step, bool inside)
 {
+    // Back in an earlier mark, by an arrow key or the mouse: go on from there.
+    // The mark that holds a nested snippet ends behind that snippet's own marks, so it does not count.
+    while (!inside && m_placeholder > 0 && m_placeholder < m_placeholders.size() && textCursor().position() <= m_placeholders[m_placeholder - 1].position()
+        && m_placeholders[m_placeholder - 1].position() < m_placeholders[m_placeholder].position()) --m_placeholder;
     int next = m_placeholder + step;
     if (m_placeholders.isEmpty() || next < 0 || next >= m_placeholders.size()) return false;
+    // A mark the text has reached already, as after typing the closing bracket, is passed.
+    while (!inside && next > 0 && next < m_placeholders.size() - 1 && m_placeholders[next].position() == textCursor().position()) next += step;
     // Once the cursor has left the snippet, Tab does not fly back to it.
     const auto before = [](const QTextCursor &a, const QTextCursor &b) { return a.position() < b.position(); };
     const int at = textCursor().position(), from = std::min_element(m_placeholders.begin(), m_placeholders.end(), before)->block().position();
@@ -1157,6 +1311,7 @@ void Editor::closeEnvironment()
 {
     const QString text = toPlainText();
     auto cursor = textCursor();
+    if (typst()) { emit notice("That command is for LaTeX files"); return; }
     const QString closing = closingFor(text.left(cursor.position()));
     if (closing.isEmpty()) return;
     // Already closed further on: step past that instead of closing it twice.
@@ -1175,7 +1330,35 @@ void Editor::closeEnvironment()
             return;
         }
     }
+    cursor.beginEditBlock(); // not one undo step with the words typed before it
     cursor.insertText(closing);
+    cursor.endEditBlock();
+}
+
+// The commands, environments, labels and packages a source defines or loads.
+SourceWords Editor::wordsOf(QString text)
+{
+    static const QRegularExpression definition(
+        R"(\\(?:(?:re)?newcommand|providecommand|DeclareMathOperator)\*?\s*\{?\s*(\\[A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?)"
+        R"(|\\def\s*(\\[A-Za-z@]+)|\\newenvironment\*?\s*\{([A-Za-z*]+)\}\s*(?:\[(\d)\])?|\\label\{([^{}]+)\})"
+        R"(|\\(?:usepackage|RequirePackage|documentclass)(?:\[[^\]]*\])?\{([^{}]+)\})"
+        R"(|\\(?:newtheorem|declaretheorem)\*?\s*(?:\[[^\]]*\])?\s*\{([A-Za-z*]+)\})"
+        R"(|\\(?:New|Renew|Provide|Declare)DocumentCommand\s*\{?\s*(\\[A-Za-z@]+)\s*\}?\s*\{([^{}]*)\})");
+    static const QRegularExpression comment(R"((?<!\\)(?:\\\\)*\K%.*$)", QRegularExpression::MultilineOption);
+    SourceWords words;
+    text.remove(comment);
+    for (auto it = definition.globalMatch(text); it.hasNext();)
+    {
+        auto match = it.next();
+        if (match.hasCaptured(1)) words.macros << match.captured(1) + QString("{•}").repeated(match.captured(2).toInt());
+        else if (match.hasCaptured(3)) words.macros << match.captured(3);
+        else if (match.hasCaptured(4)) words.environments << match.captured(4) + QString("{•}").repeated(match.captured(5).toInt());
+        else if (match.hasCaptured(6)) words.labels << match.captured(6);
+        else if (match.hasCaptured(8)) words.environments << match.captured(8);
+        else if (match.hasCaptured(9)) words.macros << match.captured(9) + QString("{•}").repeated(int(match.captured(10).count('m')));
+        else for (const auto &name : match.captured(7).split(',', Qt::SkipEmptyParts)) words.packages << name.trimmed();
+    }
+    return words;
 }
 
 // shortcut: rescans the whole document after each edit when completion needs it, upgrade to incremental scanning for huge files.
@@ -1183,31 +1366,16 @@ void Editor::scan()
 {
     if (m_scanRevision == document()->revision()) return;
     m_scanRevision = document()->revision();
-    m_macros.clear(); m_environments.clear(); m_labels.clear(); m_packages.clear();
-    static const QRegularExpression definition(
-        R"(\\(?:(?:re)?newcommand|providecommand|DeclareMathOperator)\*?\s*\{?\s*(\\[A-Za-z@]+)\s*\}?\s*(?:\[(\d)\])?)"
-        R"(|\\def\s*(\\[A-Za-z@]+)|\\newenvironment\*?\s*\{([A-Za-z*]+)\}\s*(?:\[(\d)\])?|\\label\{([^{}]+)\})"
-        R"(|\\(?:usepackage|RequirePackage|documentclass)(?:\[[^\]]*\])?\{([^{}]+)\})");
-    static const QRegularExpression comment(R"((?<!\\)(?:\\\\)*\K%.*$)", QRegularExpression::MultilineOption);
-    QString text = toPlainText();
-    text.remove(comment);
-    for (auto it = definition.globalMatch(text); it.hasNext();)
-    {
-        auto match = it.next();
-        if (match.hasCaptured(1)) m_macros << match.captured(1) + QString("{•}").repeated(match.captured(2).toInt());
-        else if (match.hasCaptured(3)) m_macros << match.captured(3);
-        else if (match.hasCaptured(4)) m_environments << match.captured(4) + QString("{•}").repeated(match.captured(5).toInt());
-        else if (match.hasCaptured(6)) m_labels << match.captured(6);
-        else for (const auto &name : match.captured(7).split(',', Qt::SkipEmptyParts)) m_packages << name.trimmed();
-    }
+    m_words = wordsOf(toPlainText());
 }
 
 void Editor::updateCompletion(bool request)
 {
     auto cursor = textCursor();
     QString before = cursor.block().text().left(cursor.positionInBlock());
+    if (!request && rawAt(cursor.position())) { m_completion->popup()->hide(); return; }
     static const QRegularExpression environment(R"(\\begin\{([A-Za-z*]*)$)");
-    static const QRegularExpression reference(R"(\\[A-Za-z]*ref\*?\{([^{},]*)$)");
+    static const QRegularExpression reference(R"(\\[A-Za-z]*ref\*?\{(?:[^{}]*,)?\s*([^{},]*)$)");
     static const QRegularExpression citation(R"(\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{(?:[^{}]*,)?\s*([^{},\s]*)$)");
     static const QRegularExpression file(R"(\\(includegraphics|input|include|subfile|addbibresource|bibliography)\*?(?:\[[^\]]*\])?\{(?:[^{}]*,)?\s*([^{},]*)$)");
     static const QRegularExpression package(R"(\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{(?:[^{}]*,)?\s*([^{},\s]*)$)");
@@ -1234,14 +1402,36 @@ void Editor::updateCompletion(bool request)
         all.removeDuplicates();
         return all;
     };
-    auto collect = [&editors](QStringList Editor::*list)
+    // The files of the project that are not open, looked at again every few seconds.
+    auto closed = [&]() -> const SourceWords &
     {
-        QStringList all;
+        static QString read;
+        static QElapsedTimer age;
+        static SourceWords words;
+        const QString key = roots().join('\n');
+        if (read == key && age.isValid() && age.elapsed() < 3000) return words;
+        words = {};
+        for (const auto &root : roots())
+            for (const auto &source : projectRefs(root, editors).sources)
+            {
+                if (std::any_of(editors.begin(), editors.end(), [&](Editor *editor) { return editor->property("path").toString() == source.path; })) continue;
+                const auto more = wordsOf(source.text);
+                words.macros += more.macros;
+                words.environments += more.environments;
+                words.packages += more.packages;
+            }
+        read = key;
+        age.start();
+        return words;
+    };
+    auto collect = [&](QStringList SourceWords::*list)
+    {
+        QStringList all = closed().*list;
         for (auto *editor : editors)
         {
             // Small documents are rescanned at once; large ones when typing pauses (m_scanTimer).
             if (editor->m_scanRevision < 0 || editor->document()->blockCount() < 5000) editor->scan();
-            all += editor->*list;
+            all += editor->m_words.*list;
         }
         return all;
     };
@@ -1251,7 +1441,7 @@ void Editor::updateCompletion(bool request)
     auto packageWords = [&](QStringList PackageWords::*list)
     {
         QStringList all;
-        for (const auto &name : collect(&Editor::m_packages))
+        for (const auto &name : collect(&SourceWords::packages))
             all += curatedPackages().contains(name) ? curatedPackages().value(name).*list : scannedPackage(name).*list;
         return all;
     };
@@ -1268,12 +1458,12 @@ void Editor::updateCompletion(bool request)
     else if ((match = environment.match(before)).hasMatch())
     {
         m_context = Context::Environment;
-        words = builtinEnvironments + collect(&Editor::m_environments) + packageWords(&PackageWords::environments);
+        words = builtinEnvironments + collect(&SourceWords::environments) + packageWords(&PackageWords::environments);
     }
     else if ((match = reference.match(before)).hasMatch())
     {
         m_context = Context::Reference;
-        words = collect(&Editor::m_labels);
+        words = collect(&SourceWords::labels);
         for (const auto &root : roots()) words += projectRefs(root, editors).labels;
     }
     else if ((match = citation.match(before)).hasMatch())
@@ -1314,7 +1504,16 @@ void Editor::updateCompletion(bool request)
     else if ((match = command.match(before)).hasMatch() && (request || match.capturedLength() >= 3))
     {
         m_context = Context::Command;
-        words = builtinCommands + collect(&Editor::m_macros) + packageWords(&PackageWords::commands);
+        // amsmath says \\text without its argument; the built-in list knows better.
+        static const QSet<QString> known = []
+        {
+            QSet<QString> names;
+            for (const auto &word : builtinCommands) if (word.contains("{•}")) names << word.left(word.indexOf('{'));
+            return names;
+        }();
+        words = packageWords(&PackageWords::commands);
+        words.removeIf([](const QString &word) { return known.contains(word); });
+        words += builtinCommands + collect(&SourceWords::macros);
     }
     else
     {
@@ -1325,7 +1524,7 @@ void Editor::updateCompletion(bool request)
     const auto name = [](const QString &word)
     {
         QString key = word;
-        for (QChar &c : key) if (QString("{[(<").contains(c)) c = QChar(1); else if (c == '*') c = QChar(2);
+        for (QChar &c : key) c = c == '{' ? QChar(1) : c == '*' ? QChar(2) : QString("[(<").contains(c) ? QChar(3) : c; // \\sqrt{} before \\sqrt[]{}
         return key;
     };
     std::sort(words.begin(), words.end(), [&name](const QString &a, const QString &b) { return name(a) < name(b); });
@@ -1356,13 +1555,24 @@ void Editor::updateCompletion(bool request)
 
 void Editor::keyPressEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_Tab && event->modifiers() == Qt::ShiftModifier)
+    {
+        // Some input methods and virtual keyboards send Shift+Tab as it is, and it would type a tab.
+        QKeyEvent back(QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier);
+        return keyPressEvent(&back);
+    }
     m_previewPopup->hide();
     m_selectionBar->hide();
+    settle();
+    if (event->key() != Qt::Key_Control && event->key() != Qt::Key_Shift) m_smooth->stop();
     if (!m_changed.isNull()) { m_changed = QTextCursor(); updateHighlights(); }
     const bool enter = event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return;
     // A command typed to its end has nothing to complete: Enter and Tab mean themselves.
     if (m_completion->popup()->isVisible() && (enter || event->key() == Qt::Key_Tab) && m_context == Context::Command
         && m_completion->popup()->currentIndex().data().toString() == m_completion->completionPrefix())
+        m_completion->popup()->hide();
+    // Shift+Enter, Shift+Tab, undo and redo are for the text, not for the suggestions.
+    if ((enter && event->modifiers() == Qt::ShiftModifier) || event->key() == Qt::Key_Backtab || event->matches(QKeySequence::Undo) || event->matches(QKeySequence::Redo))
         m_completion->popup()->hide();
     if (m_completion->popup()->isVisible() &&
         (event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return || event->key() == Qt::Key_Escape || event->key() == Qt::Key_Tab))
@@ -1370,35 +1580,49 @@ void Editor::keyPressEvent(QKeyEvent *event)
         event->ignore();
         return;
     }
-    if (event->matches(QKeySequence::Undo)) { undoText(); return; }
-    if (event->matches(QKeySequence::Redo)) { redoText(); return; }
     bool control = event->modifiers() == Qt::ControlModifier;
-    if (event->key() == Qt::Key_Escape) { m_placeholders.clear(); m_placeholder = -1; }
-    if (event->key() == Qt::Key_Backtab) { if (!jumpCell(-1) && !unnestItem()) shiftLines(true); return; }
+    if (event->matches(QKeySequence::Undo)) { undoText(); return; }
+    if (event->matches(QKeySequence::Redo) || (control && event->key() == Qt::Key_Y)) { redoText(); return; }
+    if (event->key() == Qt::Key_Escape) clearPlaceholders();
     auto selection = textCursor();
-    bool lines = selection.hasSelection() && document()->findBlock(selection.selectionStart()) != document()->findBlock(selection.selectionEnd());
-    if (event->key() == Qt::Key_Tab && !event->modifiers() && lines) { shiftLines(false); return; }
-    if (((event->key() == Qt::Key_Tab && !event->modifiers()) || (control && event->key() == Qt::Key_Right)) && jumpPlaceholder(1))
-        return;
-    if (control && event->key() == Qt::Key_Left && jumpPlaceholder(-1)) return;
-    if (event->key() == Qt::Key_Tab && !event->modifiers())
+    const bool lines = selection.hasSelection() && document()->findBlock(selection.selectionStart()) != document()->findBlock(selection.selectionEnd());
+    const bool tab = event->key() == Qt::Key_Tab && !event->modifiers();
+    // In a snippet Tab and Shift+Tab go between its marks, in a table between the cells, and in a list they
+    // move the item one level. What cannot move stays; elsewhere they indent.
+    if (lines && (tab || event->key() == Qt::Key_Backtab))
     {
-        if (jumpCell(1) || nestItem()) return;
+        if (tab ? !nestItem() : !unnestItem()) shiftLines(!tab);
+        return;
+    }
+    if (event->key() == Qt::Key_Backtab)
+    {
+        const bool first = m_placeholder == 0 && m_placeholders.first().block() == selection.block();
+        if (jumpPlaceholder(-1) || jumpCell(-1) || unnestItem() || first || inItem()) return;
+        shiftLines(true);
+        return;
+    }
+    if (tab)
+    {
+        if (jumpPlaceholder(1)) { dropSecondEnd(); return; }
+        if (jumpCell(1) || nestItem() || inItem()) return;
         static const QRegularExpression typstItem(R"(^\s*[-+]\s)");
         if (typst() && typstItem.match(selection.block().text()).hasMatch()) { shiftLines(false); return; }
         // Up to the next multiple of four columns, as in VS Code.
         int column = selection.selectionStart() - document()->findBlock(selection.selectionStart()).position();
+        selection.beginEditBlock();
         selection.insertText(QString(4 - column % 4, ' '));
+        selection.endEditBlock();
         return;
     }
     static const QString opening = "{[(", closing = "}])";
     auto cursor = textCursor();
     QChar next = document()->characterAt(cursor.position()), previous = document()->characterAt(cursor.position() - 1);
     QString typed = event->text();
-    if (typed.size() == 1 && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)))
+    const bool raw = rawAt(cursor.selectionStart());
+    if (typed.size() == 1 && !raw && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)))
     {
         if (typed == "$" && typeDollar()) return;
-        if (typed == "\"" && cursor.hasSelection() && !typst() && !rawText(cursor.block())) { insertTemplate("``\u2022''"); return; }
+        if (typed == "\"" && cursor.hasSelection() && !typst()) { insertTemplate("``\u2022''"); return; }
         if (typeDelimiter(typed[0])) return;
         // A half-open interval: [0,1) takes the place of the ] written ahead.
         if (mixedInterval(typed[0], next))
@@ -1410,8 +1634,6 @@ void Editor::keyPressEvent(QKeyEvent *event)
             m_completion->popup()->hide();
             return;
         }
-        // The next key of \\cite{one,two}, after a suggestion that ended the argument.
-        if (typed == "," && previous == '}' && std::exchange(m_citeEnd, -1) == cursor.position()) moveCursor(QTextCursor::PreviousCharacter);
         int open = opening.indexOf(typed[0]);
         int close = closing.indexOf(typed[0]);
         if (close >= 0 && next == typed[0] && !cursor.hasSelection() && !escaped(document(), cursor.position())
@@ -1443,7 +1665,8 @@ void Editor::keyPressEvent(QKeyEvent *event)
         cursor.endEditBlock();
         return;
     }
-    if (event->key() == Qt::Key_Backspace && !event->modifiers() && !cursor.hasSelection()
+    if (event->key() == Qt::Key_Backspace && !event->modifiers() && (dropEmptyItem() || dropEmptyPair())) { m_completion->popup()->hide(); return; }
+    if (event->key() == Qt::Key_Backspace && !event->modifiers() && !raw && !cursor.hasSelection()
         && opening.indexOf(previous) >= 0 && closing.indexOf(next) == opening.indexOf(previous) && !escaped(document(), cursor.position() - 1))
     {
         cursor.beginEditBlock();
@@ -1453,54 +1676,22 @@ void Editor::keyPressEvent(QKeyEvent *event)
         updateCompletion(false);
         return;
     }
-    // At the end of an \item line Enter starts the next item, or leaves the list from an empty one, and
-    // Shift+Enter breaks the line. Everywhere else in a list it is the other way round.
-    const bool plainEnter = enter && !event->modifiers(), itemEnd = plainEnter || (enter && event->modifiers() == Qt::ShiftModifier) ? atItemEnd() : false;
-    if (itemEnd && leaveList()) return;
-    if (itemEnd ? plainEnter : enter && event->modifiers() == Qt::ShiftModifier)
+    // Enter: the next item of a list. Shift+Enter: a new line in the item, the next row of a table.
+    const bool plainEnter = enter && !(event->modifiers() & ~Qt::KeypadModifier), shiftEnter = enter && (event->modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
+    if (plainEnter && (enterBlock() || breakAfterRow() || nextItem() || nextTypstItem())) { m_completion->popup()->hide(); return; }
+    if (shiftEnter && (nextRow() || enterBlock())) return;
+    if (static const QRegularExpression label(R"(^\s*\\item\s*\[[^\]]*$)"); shiftEnter && !cursor.hasSelection() && !typst())
     {
-        if (nextRow() || leaveList()) return;
-        static const QRegularExpression item(R"(^(\s*)(\\(?:item|task))(?![A-Za-z]))");
-        static const QRegularExpression list(R"(^(\s*)\\begin\{(itemize|enumerate|description|tasks|compactitem|compactenum)\*?\})");
-        static const QRegularExpression begins(R"(\\begin\s*\{)"), ends(R"(\\end\s*\{)");
-        QString insert = "\n" + QRegularExpression(R"(^\s*)").match(cursor.block().text()).captured();
-        // Walking up, nested environments (\end ... \begin) are skipped, so the item found is the
-        // one at the cursor's own level; reaching the list's \begin first means its first item.
-        int depth = 0;
-        bool labelled = false; // \item[…], as in a description
-        for (auto block = cursor.block(); block.isValid(); block = block.previous())
+        // In the label of an item the line breaks behind the label, not inside its brackets.
+        const int close = int(cursor.block().text().indexOf(']', cursor.positionInBlock()));
+        if (close >= 0 && label.match(cursor.block().text().left(cursor.positionInBlock())).hasMatch())
         {
-            QString text = block.text();
-            if (auto match = item.match(text); depth == 0 && match.hasMatch())
-            {
-                labelled = text.mid(match.capturedEnd()).startsWith('[');
-                insert = "\n" + match.captured(1) + match.captured(2) + ' ';
-                break;
-            }
-            static const QRegularExpression comment(R"((?<!\\)(?:\\\\)*\K%.*$)"); // as LatexHighlighter
-            QString code = QString(text).remove(comment); // "% \end{itemize}" is not an end
-            depth += int(code.count(ends)) - int(code.count(begins));
-            if (depth < 0)
-            {
-                if (auto open = list.match(text); open.hasMatch())
-                    insert = "\n" + open.captured(1) + "  " + (open.captured(2) == "tasks" ? "\\task " : "\\item ");
-                break;
-            }
+            cursor.setPosition(cursor.block().position() + close + 1);
+            setTextCursor(cursor);
         }
-        m_placeholders.clear();
-        m_placeholder = -1;
-        asOneEdit([&](QTextCursor &edit)
-        {
-            edit.insertText(insert);
-            setTextCursor(edit);
-            if (labelled) { edit.deletePreviousChar(); insertTemplate("[\u2022] \u2022"); }
-        });
-        m_completion->popup()->hide();
-        return;
     }
-    if (enter && (!event->modifiers() || itemEnd))
+    if (plainEnter || shiftEnter)
     {
-        if (enterBlock()) return;
         QTextBlock startBlock = document()->findBlock(cursor.selectionStart());
         int posInBlock = cursor.selectionStart() - startBlock.position();
         if (isFolded(startBlock.blockNumber()) && (posInBlock > 0 || cursor.hasSelection()))
@@ -1508,18 +1699,116 @@ void Editor::keyPressEvent(QKeyEvent *event)
         static const QRegularExpression indentation(R"(^\s*)");
         QString indent = indentation.match(startBlock.text()).captured();
         indent.truncate(posInBlock);
+        static const QRegularExpression opens(R"(\\begin\s*\{(?!document)[^{}]+\}[^\\]*$)"), typstItem(R"(^\s*(?:[-+]|\d+\.)\s+)");
+        if (typst()) { if (const auto item = typstItem.match(startBlock.text()); item.hasMatch() && shiftEnter && posInBlock >= item.capturedLength()) indent = QString(item.capturedLength(), ' '); }
+        else if (!raw && opens.match(codeOf(startBlock.text().left(posInBlock))).hasMatch()) indent += indentUnit(startBlock);
         cursor.insertText("\n" + indent);
         setTextCursor(cursor);
         m_completion->popup()->hide();
         return;
     }
     bool request = event->key() == Qt::Key_Space && control;
-    if (!request) QTextEdit::keyPressEvent(event);
-    if (typed.size() == 1 && !request) dropSecondCloser();
+    if (moveAtEdges(event)) return;
+    if (!request && !raw && typed.size() == 1 && QString(")]}|.>/").contains(typed) && !cursor.hasSelection())
+    {
+        // With the closing half ahead that it replaces, if any, in one undo step.
+        asOneEdit([&](QTextCursor &edit) { edit.insertText(typed); setTextCursor(edit); dropSecondCloser(); });
+    }
+    else if (!request) QTextEdit::keyPressEvent(event);
+    // All the way up or left, not only until the cursor shows.
+    if (cursorRect().top() + verticalScrollBar()->value() <= document()->documentMargin() + 1) verticalScrollBar()->setValue(0);
+    if (textCursor().atBlockStart()) horizontalScrollBar()->setValue(0);
     // Suggestions follow typing only, not Shift or the arrows beside a finished command.
-    if (request || typed.trimmed().size() == 1 || (event->key() == Qt::Key_Backspace && m_completion->popup()->isVisible())) updateCompletion(request);
+    if (request || (typed.size() == 1 && typed[0].isPrint() && !typed[0].isSpace()) || (event->key() == Qt::Key_Backspace && m_completion->popup()->isVisible())) updateCompletion(request);
     else if (event->key() != Qt::Key_Shift && event->key() != Qt::Key_Control && event->key() != Qt::Key_Alt && event->key() != Qt::Key_AltGr)
         m_completion->popup()->hide();
+}
+
+// Home, End, and the keys that would go into folded lines or change them unseen.
+bool Editor::moveAtEdges(QKeyEvent *event)
+{
+    auto cursor = textCursor();
+    const auto block = cursor.block();
+    const int key = event->key(), column = cursor.positionInBlock();
+    const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const bool shift = modifiers == Qt::ShiftModifier, plain = !modifiers || shift;
+    const auto mode = shift ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor;
+    const auto go = [&](int position) { cursor.setPosition(position, mode); setTextCursor(cursor); m_completion->popup()->hide(); return true; };
+    if (key == Qt::Key_Home && plain)
+    {
+        // The start of the line on the screen, then the text of the line, then its very start.
+        auto start = cursor;
+        start.movePosition(QTextCursor::StartOfLine);
+        int text = 0;
+        while (text < block.text().size() && block.text()[text].isSpace()) ++text;
+        if (start.positionInBlock() > text && start.position() != cursor.position()) return go(start.position());
+        go(block.position() + (column == text ? 0 : text));
+        if (textCursor().atBlockStart()) horizontalScrollBar()->setValue(0);
+        return true;
+    }
+    if (key == Qt::Key_End && plain)
+    {
+        auto end = cursor;
+        end.movePosition(QTextCursor::EndOfLine);
+        return end.position() == cursor.position() && !cursor.atBlockEnd() && go(block.position() + block.length() - 1);
+    }
+    const bool atFold = cursor.atBlockEnd() && isFolded(block.blockNumber()), afterFold = cursor.atBlockStart() && block.previous().isValid() && !block.previous().isVisible();
+    if (cursor.hasSelection() && !shift) return false;
+    if (key == Qt::Key_Right && plain && atFold)
+    {
+        auto next = block.next();
+        while (next.isValid() && !next.isVisible()) next = next.next();
+        return !next.isValid() || go(next.position());
+    }
+    auto owner = block.previous();
+    while (owner.isValid() && !owner.isVisible()) owner = owner.previous();
+    if (key == Qt::Key_Left && plain && afterFold) return go(owner.position() + owner.length() - 1);
+    if (!cursor.hasSelection() && ((key == Qt::Key_Delete && atFold) || (key == Qt::Key_Backspace && afterFold))) toggleFold(atFold ? block.blockNumber() : owner.blockNumber());
+    return false;
+}
+
+// Vietnamese and other input methods write without key presses.
+void Editor::inputMethodEvent(QInputMethodEvent *event)
+{
+    const bool writes = !event->commitString().isEmpty() || !event->preeditString().isEmpty();
+    if (writes)
+    {
+        settle();
+        m_smooth->stop();
+        m_selectionBar->hide();
+        if (!m_changed.isNull()) { m_changed = QTextCursor(); updateHighlights(); }
+    }
+    QTextEdit::inputMethodEvent(event);
+    if (!writes) return;
+    // Letters written one by one get suggestions as typed ones do; a composed word closes them.
+    if (event->preeditString().isEmpty() && !std::exchange(m_composing, false)) updateCompletion(false);
+    else m_completion->popup()->hide();
+    if (!event->preeditString().isEmpty()) m_composing = true;
+}
+
+// What a new layout must not move: the cursor when it can be seen, else the first line on the screen.
+Editor::View Editor::view(int height) const
+{
+    if (height < 0) height = viewport()->height();
+    const QRect cursor = cursorRect();
+    if (cursor.bottom() > 0 && cursor.top() < height) return {textCursor(), cursor.top(), true};
+    const auto top = cursorForPosition(QPoint(0, 0));
+    return {top, cursorRect(top).top(), false};
+}
+
+void Editor::putView(const View &view)
+{
+    auto *bar = verticalScrollBar();
+    const int y = cursorRect(view.mark).top(); // also lays the text out that far
+    if (y != view.y) bar->setValue(bar->value() + y - view.y);
+    if (view.seen) ensureCursorVisible();
+}
+
+void Editor::keepPlace(const std::function<void()> &change)
+{
+    const View place = view();
+    change();
+    putView(place);
 }
 
 int Editor::gutterWidth() const
@@ -1539,9 +1828,14 @@ void Editor::updateGutterGeometry()
 
 void Editor::resizeEvent(QResizeEvent *event)
 {
+    // Not event->oldSize(): it is empty for a tab resized while another was shown.
+    const bool first = m_shownHeight <= 0;
+    const View place = first ? View{} : view(m_shownHeight);
     QTextEdit::resizeEvent(event);
     auto area = contentsRect();
     m_gutter->setGeometry(area.left(), area.top(), gutterWidth(), area.height());
+    if (!first) putView(place);
+    m_shownHeight = viewport()->height();
 }
 
 bool Editor::eventFilter(QObject *object, QEvent *event)
@@ -1580,8 +1874,16 @@ static QString openedEnvironment(const QString &code)
 }
 
 // Cheap test for the gutter, which paints every visible line; foldEnd() finds the real range.
-static bool looksFoldable(const QString &line)
+static int typstLevel(const QString &line)
 {
+    int level = 0;
+    while (level < line.size() && line[level] == '=') ++level;
+    return level > 0 && level < line.size() && line[level] == ' ' ? level : -1;
+}
+
+static bool looksFoldable(const QString &line, bool typst)
+{
+    if (typst) return typstLevel(line) > 0;
     if (!line.contains('\\')) return false;
     QString code = codeOf(line);
     return headingLevel(code) >= 0 || !openedEnvironment(code).isEmpty();
@@ -1591,7 +1893,8 @@ int Editor::foldEnd(const QTextBlock &start) const
 {
     QString code = codeOf(start.text());
     int end = -1;
-    if (QString name = openedEnvironment(code); !name.isEmpty())
+    const auto levelOf = [this](const QString &line) { return typst() ? typstLevel(line) : headingLevel(codeOf(line)); };
+    if (QString name = openedEnvironment(code); !name.isEmpty() && !typst())
     {
         // Through the line before the matching \end, which stays visible.
         const QString open = "\\begin{" + name + "}", close = "\\end{" + name + "}";
@@ -1603,14 +1906,14 @@ int Editor::foldEnd(const QTextBlock &start) const
             if (depth <= 0) { end = block.blockNumber() - 1; break; }
         }
     }
-    else if (int level = headingLevel(code); level >= 0)
+    else if (int level = levelOf(start.text()); level >= 0)
     {
         // Up to the next heading of the same or a higher level, or the end of the document.
         QTextBlock block = start.next();
         for (; block.isValid(); block = block.next())
         {
             QString line = codeOf(block.text());
-            int other = headingLevel(line);
+            int other = levelOf(block.text());
             if ((other >= 0 && other <= level) || line.contains("\\end{document}")) break;
         }
         QTextBlock last = block.isValid() ? block.previous() : document()->lastBlock();
@@ -1641,15 +1944,24 @@ bool Editor::toggleFold(int blockNumber)
     if (!start.isValid() || !start.isVisible()) return false;
     if (isFolded(blockNumber))
     {
-        // Everything hidden after the line comes back, folds nested inside included.
+        // Everything hidden after the line comes back, except what was folded inside before.
         QTextBlock block = start.next(), last = block;
         for (; block.isValid() && !block.isVisible(); block = block.next()) { block.setVisible(true); last = block; }
         refreshFold(start, last);
+        const auto inner = m_innerFolds;
+        for (const auto &fold : inner)
+            if (fold.blockNumber() > start.blockNumber() && fold.blockNumber() <= last.blockNumber())
+            {
+                m_innerFolds.removeOne(fold);
+                if (fold.block().isVisible() && !isFolded(fold.blockNumber()) && looksFoldable(fold.block().text(), typst())) toggleFold(fold.blockNumber());
+            }
         return true;
     }
     int end = foldEnd(start);
     if (end < 0) return false;
     QTextBlock block = start.next(), last = block;
+    for (auto inner = block; inner.isValid() && inner.blockNumber() <= end; inner = inner.next())
+        if (isFolded(inner.blockNumber())) m_innerFolds << QTextCursor(inner);
     for (; block.isValid() && block.blockNumber() <= end; block = block.next()) { block.setVisible(false); last = block; }
     if (textCursor().blockNumber() > blockNumber && textCursor().blockNumber() <= end)
     {
@@ -1666,17 +1978,21 @@ void Editor::foldAtCursor()
     // The innermost fold that contains the cursor line.
     const int line = textCursor().blockNumber();
     for (QTextBlock block = textCursor().block(); block.isValid() && line - block.blockNumber() < 5000; block = block.previous())
-        if (block.isVisible() && !isFolded(block.blockNumber()) && looksFoldable(block.text()))
+        if (block.isVisible() && !isFolded(block.blockNumber()) && looksFoldable(block.text(), typst()))
             if (int end = foldEnd(block); end >= line || block.blockNumber() == line)
                 if (end >= 0 && toggleFold(block.blockNumber())) return;
 }
 
 void Editor::unfoldAll()
 {
-    bool any = false;
-    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next())
-        if (!block.isVisible()) { block.setVisible(true); any = true; }
-    if (any) refreshFold(document()->firstBlock(), document()->lastBlock());
+    m_innerFolds.clear();
+    keepPlace([this]
+    {
+        bool any = false;
+        for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next())
+            if (!block.isVisible()) { block.setVisible(true); any = true; }
+        if (any) refreshFold(document()->firstBlock(), document()->lastBlock());
+    });
 }
 
 void Editor::paintEvent(QPaintEvent *event)
@@ -1721,6 +2037,8 @@ void Editor::wheelEvent(QWheelEvent *event)
 
 void Editor::setEditorFont(const QFont &font)
 {
+    const View place = view();
+    auto step = qScopeGuard([this, place] { putView(place); });
     setFont(font);
     setTabStopDistance(QFontMetricsF(font).horizontalAdvance(' ') * 4);
     updateGutterGeometry();
@@ -1759,7 +2077,7 @@ void Editor::paintGutter()
             QString::number(block.blockNumber() + 1));
         // Fold column, left of the number: › on folded lines, ⌄ on lines that start a fold while the pointer is here.
         bool folded = isFolded(block.blockNumber());
-        if (!folded && (!m_gutter->underMouse() || !looksFoldable(block.text()))) continue;
+        if (!folded && (!m_gutter->underMouse() || !looksFoldable(block.text(), typst()))) continue;
         double size = 3.5, x = 10, y = rect.top() + fontMetrics().lineSpacing() / 2.0;
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
@@ -1819,6 +2137,13 @@ void Editor::updateHighlights()
         squiggle.cursor.setPosition(block.position() + indent);
         squiggle.cursor.setPosition(block.position() + block.length() - 1, QTextCursor::KeepAnchor);
         selections << squiggle;
+    }
+    for (const auto &found : m_matches)
+    {
+        QTextEdit::ExtraSelection match;
+        match.format.setBackground(QColor(245, 184, 61, 70)); // translucent, so it reads on both themes
+        match.cursor = found;
+        selections << match;
     }
     if (!m_changed.isNull())
     {
@@ -2221,6 +2546,7 @@ void Editor::applyWrapIndent()
     auto resetGuard = qScopeGuard([this] { m_inApplyWrapIndent = false; });
     QTextCursor cursor(document());
     bool editing = false;
+    const View place = view();
     for (auto block = document()->findBlockByNumber(std::max(0, from)); block.isValid() && block.blockNumber() <= to; block = block.next())
     {
         double width = 0;
@@ -2233,6 +2559,8 @@ void Editor::applyWrapIndent()
         width = std::min(width, cap);
         // 111% of the font's own spacing, about 1.55 em as in the design; set here with the indent so each block is touched once.
         if (qAbs(block.blockFormat().leftMargin() - width) < 0.01 && block.blockFormat().lineHeight() == 111) continue;
+        // Blank lines wait for their text, so that spaces typed one by one stay one undo step.
+        if (block.blockFormat().lineHeight() == 111 && block.text().trimmed().isEmpty()) continue;
         // Joined to the edit that caused it, so undo restores text and indent together.
         if (!editing) { fresh ? cursor.beginEditBlock() : cursor.joinPreviousEditBlock(); editing = true; }
         cursor.setPosition(block.position());
@@ -2253,13 +2581,17 @@ void Editor::applyWrapIndent()
         m_formatUndoSteps.insert(document()->availableUndoSteps());
     m_undoSteps = document()->availableUndoSteps();
     document()->setModified(modified);
+    putView(place);
 }
 
 void Editor::setWordWrap(bool on)
 {
-    setLineWrapMode(on ? QTextEdit::WidgetWidth : QTextEdit::NoWrap);
-    // Long LaTeX tokens (URLs, \\verb) still break when no word boundary fits.
-    setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    keepPlace([&]
+    {
+        setLineWrapMode(on ? QTextEdit::WidgetWidth : QTextEdit::NoWrap);
+        // Long LaTeX tokens (URLs, \\verb) still break when no word boundary fits.
+        setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    });
 }
 
 void Editor::contextMenuEvent(QContextMenuEvent *event)
@@ -2403,9 +2735,9 @@ bool Editor::definitionAt(QString &path, int &line) const
         const auto match = it.next();
         const int argStart = match.capturedStart(3);
         const int argEnd = match.capturedEnd(3);
-        if (col < argStart || col > argEnd) continue;
+        if (col < match.capturedStart() || col > argEnd) continue;
         const QString arg = match.captured(3);
-        const int offset = col - argStart;
+        const int offset = std::max(0, col - argStart); // on the command itself: its first key
         const int left = offset > 0 ? arg.lastIndexOf(',', offset - 1) : -1;
         const int right = arg.indexOf(',', offset);
         key = arg.mid(left + 1, (right < 0 ? arg.size() : right) - (left + 1)).trimmed();
@@ -2487,6 +2819,14 @@ bool Editor::definitionAt(QString &path, int &line) const
             return true;
         }
     }
+    const QRegularExpression item(R"(\\bibitem\s*(?:\[[^\]]*\])?\{\s*)" + QRegularExpression::escape(key) + R"(\s*\})");
+    for (const auto &source : projectSources())
+        if (const auto found = item.match(maskedSource(source.text)); found.hasMatch())
+        {
+            path = source.path;
+            line = 1 + int(source.text.left(found.capturedStart()).count('\n'));
+            return true;
+        }
     return false;
 }
 
@@ -2497,17 +2837,20 @@ void Editor::goToLine(int line, int column)
     m_smooth->stop();
     QTextCursor cursor(block);
     cursor.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, std::clamp(column, 0, block.length() - 1));
-    const QRect before = cursorRect(cursor);
-    const bool visible = block.isVisible() && before.top() >= 0 && before.bottom() < viewport()->height();
+    const int top = verticalScrollBar()->value();
     setTextCursor(cursor);
-    if (!visible)
-    {
-        // Centre vertically when jumping off-screen; cursorRect() is in viewport coordinates.
-        const QRect after = cursorRect();
-        auto *bar = verticalScrollBar();
-        bar->setValue(bar->value() + after.center().y() - viewport()->height() / 2);
-    }
+    if (block.isVisible()) verticalScrollBar()->setValue(top);
+    showCursor();
     setFocus();
+}
+
+// Where the cursor is not on the screen, its line comes to the middle.
+void Editor::showCursor()
+{
+    const QRect rect = cursorRect();
+    auto *bar = verticalScrollBar();
+    if (rect.top() < 0 || rect.bottom() >= viewport()->height()) bar->setValue(bar->value() + rect.center().y() - viewport()->height() / 2);
+    ensureCursorVisible();
 }
 
 int Editor::lineNumber() const { return textCursor().blockNumber() + 1; }
@@ -2516,26 +2859,58 @@ void Editor::toggleComment()
 {
     const QString marker = typst() ? "//" : "%";
     auto cursor = textCursor();
-    int start = cursor.selectionStart(), end = cursor.selectionEnd();
-    auto first = document()->findBlock(start);
-    auto last = document()->findBlock(end);
-    if (end > start && last.position() == end) last = last.previous();
-    bool remove = true;
+    const auto [first, last] = selectedLines();
+    bool remove = true, blank = true;
     for (auto block = first; block.isValid(); block = block.next())
     {
-        if (!block.text().startsWith(marker)) remove = false;
+        const QString text = block.text().trimmed();
+        if (!text.isEmpty()) blank = false;
+        if (!text.isEmpty() && !text.startsWith(marker)) remove = false;
         if (block == last) break;
     }
     cursor.beginEditBlock();
     for (auto block = first; block.isValid(); block = block.next())
     {
         QTextCursor line(block);
-        if (remove) { for (int i = 0; i < marker.size(); ++i) line.deleteChar(); }
-        else line.insertText(marker + " ");
-        if (remove && block.text().startsWith(' ')) line.deleteChar();
+        const int at = int(block.text().indexOf(marker));
+        if (block.text().trimmed().isEmpty()) { if (blank) line.insertText(marker + " "); }
+        else if (!remove) line.insertText(marker + " ");
+        else
+        {
+            line.setPosition(block.position() + at);
+            line.setPosition(line.position() + int(marker.size()) + (block.text().mid(at + marker.size(), 1) == " "), QTextCursor::KeepAnchor);
+            line.removeSelectedText();
+        }
         if (block == last) break;
     }
     cursor.endEditBlock();
+}
+
+// Notes where the cursor was before and after an edit, for undo and redo: Qt puts it at the end of the
+// last replaced piece, which for a list or a table is lines away from where the user typed.
+void Editor::settle()
+{
+    m_settle.stop();
+    const int steps = document()->availableUndoSteps();
+    const auto cursor = textCursor();
+    const std::pair now{cursor.anchor(), cursor.position()};
+    if (std::exchange(m_edited, false))
+    {
+        for (auto it = m_places.upperBound(m_settledSteps); it != m_places.end();) it = m_places.erase(it); // undone and replaced
+        if (!m_places.contains(steps)) m_places[steps].before = m_settledAt;
+        m_places[steps].after = now;
+    }
+    m_settledAt = now;
+    m_settledSteps = steps;
+}
+
+void Editor::placeCursor(std::pair<int, int> place)
+{
+    const int limit = document()->characterCount() - 1;
+    auto cursor = textCursor();
+    cursor.setPosition(std::clamp(place.first, 0, limit));
+    cursor.setPosition(std::clamp(place.second, 0, limit), QTextCursor::KeepAnchor);
+    setTextCursor(cursor);
 }
 
 // applyWrapIndent's block formats become separate undo steps when the edit before them was
@@ -2543,6 +2918,7 @@ void Editor::toggleComment()
 // made applyWrapIndent re-add it, which cleared redo and trapped Ctrl+Z.
 void Editor::undoText()
 {
+    settle();
     m_indentFrom = m_indentTo = -1;
     m_inUndoRedo = true;
     auto resetGuard = qScopeGuard([this, top = verticalScrollBar()->value()] { m_inUndoRedo = false; keepView(top); });
@@ -2550,22 +2926,37 @@ void Editor::undoText()
     for (const QString text = toPlainText(); document()->isUndoAvailable();)
     {
         undo();
-        if (toPlainText() != text) break;
+        if (toPlainText() == text) continue;
+        if (const auto step = m_places.upperBound(document()->availableUndoSteps()); step != m_places.end()) placeCursor(step->before);
+        break;
     }
     m_undoSteps = document()->availableUndoSteps();
+    settle();
+    markSaved();
+}
+
+// Steps that change only the indent of wrapped lines keep Qt from seeing that the text is the saved one again.
+void Editor::markSaved()
+{
+    if (document()->isModified() && m_savedText && qHash(toPlainText()) == m_savedText) document()->setModified(false);
 }
 
 void Editor::redoText()
 {
+    settle();
+    const int from = document()->availableUndoSteps();
     m_indentFrom = m_indentTo = -1;
     {
         m_inUndoRedo = true;
         auto resetGuard = qScopeGuard([this, top = verticalScrollBar()->value()] { m_inUndoRedo = false; keepView(top); });
-        for (const QString text = toPlainText(); document()->isRedoAvailable();)
+        const auto here = m_settledAt;
+        const QString old = toPlainText();
+        while (document()->isRedoAvailable())
         {
             redo();
-            if (toPlainText() != text) break;
+            if (toPlainText() != old) break;
         }
+        if (toPlainText() == old) placeCursor(here);
         // Then the format steps recorded right after that text change; stop before the next one.
         for (const QString text = toPlainText(); document()->isRedoAvailable() && m_formatUndoSteps.contains(document()->availableUndoSteps() + 1);)
         {
@@ -2573,7 +2964,9 @@ void Editor::redoText()
             if (toPlainText() != text) { undo(); break; }
         }
         m_undoSteps = document()->availableUndoSteps();
+        if (auto step = m_places.upperBound(m_undoSteps); step != m_places.begin() && (--step).key() > from) placeCursor(step->after);
     }
+    settle();
     if (m_wrapIndentStale && !document()->isRedoAvailable())
     {
         m_wrapIndentStale = false;
@@ -2581,6 +2974,7 @@ void Editor::redoText()
         m_indentTo = document()->blockCount() - 1;
         applyWrapIndent();
     }
+    markSaved();
 }
 
 void Editor::shiftLines(bool outdent)
@@ -2622,8 +3016,9 @@ bool Editor::findText(const QString &text, QTextDocument::FindFlags flags)
     if (match.isNull())
         match = document()->find(text, flags & QTextDocument::FindBackward ? document()->characterCount() - 1 : 0, flags);
     if (match.isNull()) return false;
+    m_smooth->stop();
     setTextCursor(match);
-    ensureCursorVisible();
+    showCursor();
     return true;
 }
 
@@ -2650,6 +3045,7 @@ int Editor::replaceAll(const QString &text, const QString &with, QTextDocument::
     if (text.isEmpty()) return 0;
     flags &= ~QTextDocument::FindBackward;
     int count = 0;
+    const View place = view();
     auto edit = textCursor(); // undo returns to where it stands now
     edit.beginEditBlock();
     // After insertText the cursor sits behind the replacement, so it is never searched again.
@@ -2659,7 +3055,18 @@ int Editor::replaceAll(const QString &text, const QString &with, QTextDocument::
         ++count;
     }
     edit.endEditBlock();
+    putView(place);
     return count;
+}
+
+// Tints every match while the search is open; an empty text takes the tint away.
+void Editor::markMatches(const QString &text, QTextDocument::FindFlags flags)
+{
+    m_matches.clear();
+    // shortcut: the first 2000 matches, plenty for reading; more would slow every cursor move.
+    if (!text.isEmpty())
+        for (auto match = document()->find(text, 0, flags & ~QTextDocument::FindBackward); !match.isNull() && m_matches.size() < 2000; match = document()->find(text, match, flags & ~QTextDocument::FindBackward)) m_matches << match;
+    updateHighlights();
 }
 
 // Total matches; *current is the 0-based index of the selected match, or -1.

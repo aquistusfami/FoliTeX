@@ -31,6 +31,9 @@ bool escaped(const QTextDocument *document, int position); // an odd number of b
 QString codeOf(const QString &line); // the line without its comment
 QString maskedSource(const QString &text, bool keepComments = false); // comments and verbatim text as spaces
 bool rawText(const QTextBlock &block); // the line starts inside a verbatim environment
+enum TypstPart { TypstComment = 1, TypstMath = 2, TypstRaw = 4, TypstString = 8 };
+int typstLine(const QString &text, int state, const std::function<void(int, int, int)> &part = {}, int *open = nullptr);
+int typstAt(const QTextBlock &block, int column); // the parts open there
 bool dollarMathOpen(const QTextBlock &block); // the line starts inside $…$
 
 class SmoothScroll : public QObject
@@ -61,6 +64,8 @@ protected:
 struct ProjectSource { QString path, text; };
 struct LabelHit { QString key; int start; bool definition; };
 
+struct SourceWords { QStringList macros, environments, labels, packages; }; // packages also holds the class
+
 struct OutlineEntry
 {
     enum Kind { Section, Label, Include, Todo };
@@ -86,7 +91,7 @@ public:
     static QList<LabelHit> labelHits(const QString &text);
     QString labelAtCursor() const;
     QStringList bibliographies() const;
-    static QString spellingText(const QString &text);
+    static QString spellingText(const QString &text, bool typst = false);
     bool definitionAt(QString &path, int &line) const;
     bool macroAt(QString &path, int &line) const; // likewise for a command, an environment or an \\input under the caret
     int lineNumber() const;
@@ -125,6 +130,9 @@ public:
     static inline bool selectionBarEnabled = true; // View > Selection toolbar, shared by all editors
     // Build problems shown as squiggles with a tooltip: (1-based line, is error, message).
     void setProblems(const QList<std::tuple<int, bool, QString>> &problems);
+    void markMatches(const QString &text, QTextDocument::FindFlags flags);
+    // Runs a change of the layout or of text elsewhere; the line with the cursor stays where it is on the screen.
+    void keepPlace(const std::function<void()> &change);
     int markLine(int buildLine) const; // current 1-based line of a mark recorded at buildLine, or -1
     void markChanged(int from, int to); // tints text changed on disk until the next key press
     bool wordWrap() const { return lineWrapMode() != QTextEdit::NoWrap; }
@@ -154,6 +162,7 @@ signals:
 protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void inputMethodEvent(QInputMethodEvent *event) override;
     bool viewportEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -171,10 +180,8 @@ private:
     QList<QTextCursor> m_placeholders;
     int m_placeholder = -1;
     int m_scanRevision = -1;
-    QStringList m_macros;
-    QStringList m_environments;
-    QStringList m_labels;
-    QStringList m_packages; // \usepackage and \documentclass names
+    SourceWords m_words;
+    static SourceWords wordsOf(QString text);
     QTimer m_scanTimer;
     void complete(const QString &text);
     void updateCompletion(bool request);
@@ -188,21 +195,29 @@ private:
     bool nextRow();
     bool jumpCell(int step);
     struct Item;
-    bool itemAtCursor(Item &item) const;
-    void rewriteItem(const Item &item, const QTextBlock &from, const QTextBlock &to, QStringList head, const QString &indent, const QStringList &tail);
+    bool itemAt(int position, Item &item) const;
+    bool selectedItems(Item &item) const;
+    void rewriteItem(const Item &item, const QTextBlock &from, const QTextBlock &to, const QStringList &head, const QString &indent, const QStringList &tail, const QString &list);
+    QString indentUnit(const QTextBlock &from) const;
+    void clearPlaceholders();
+    void endSnippetInside();
+    bool breakAfterRow();
+    bool nextItem();
+    bool dropEmptyItem();
+    bool dropEmptyPair();
+    bool inItem() const;
     bool nestItem();
     bool unnestItem();
-    bool leaveList();
+    bool leaveList(const Item &item);
     bool projectLoads(const QString &package) const;
     static QString environmentBody(const QString &name);
     static QString environmentSkeleton(const QString &name);
     static QString figure(const QString &path);
-    void insertFigure(const QString &path);
-    bool atItemEnd() const;
+    void insertFigures(const QStringList &paths);
+    static QTextCursor indented(const QTextBlock &line, const QString &indent);
     void dropSecondEnd();
     void dropSecondCloser();
     bool mixedInterval(QChar typed, QChar next) const;
-    int m_citeEnd = -1; // where a suggested citation key ended its argument
     QStringList projectFiles(const QString &command) const;
     std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();
@@ -240,6 +255,27 @@ private:
     QSet<int> m_formatUndoSteps;
     int m_undoSteps = 0;
     bool m_inUndoRedo = false;
+    struct Places { std::pair<int, int> before, after; }; // anchor and position
+    QMap<int, Places> m_places; // by the number of undo steps after the edit
+    std::pair<int, int> m_settledAt{0, 0};
+    int m_settledSteps = 0;
+    bool m_edited = false;
+    size_t m_savedText = 0;
+    void markSaved();
+    int m_shownHeight = 0;
+    struct View { QTextCursor mark; int y = 0; bool seen = false; };
+    View view(int height = -1) const;
+    void putView(const View &view);
+    void showCursor();
+    bool moveAtEdges(QKeyEvent *event);
+    bool nextTypstItem();
+    bool rawAt(int position) const;
+    bool m_composing = false; // an input method has unfinished text
+    QList<QTextCursor> m_innerFolds; // folded lines inside a fold
+    QList<QTextCursor> m_matches; // of the open search
+    QTimer m_settle;
+    void settle();
+    void placeCursor(std::pair<int, int> place);
     bool m_inApplyWrapIndent = false;
     bool m_wrapIndentStale = false;
 };

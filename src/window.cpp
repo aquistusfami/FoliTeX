@@ -772,7 +772,8 @@ Window::Window() : m_runner(this)
     add("Settings…", QKeySequence("Ctrl+,"), [this] { showSettings(); });
     menu = menuBar->addMenu("&Edit");
     add("Undo", QKeySequence::Undo, [focusedEditor] { if (auto *editor = focusedEditor()) editor->undoText(); });
-    add("Redo", QKeySequence::Redo, [focusedEditor] { if (auto *editor = focusedEditor()) editor->redoText(); });
+    add("Redo", QKeySequence::Redo, [focusedEditor] { if (auto *editor = focusedEditor()) editor->redoText(); })
+        ->setShortcuts({QKeySequence(QKeySequence::Redo), QKeySequence("Ctrl+Y")});
     menu->addSeparator();
     add("Find", QKeySequence::Find, [showFind] { showFind(false); });
     add("Replace", QKeySequence("Ctrl+H"), [showFind] { showFind(true); })->setShortcuts({QKeySequence("Ctrl+H"), QKeySequence("Ctrl+R")});
@@ -868,12 +869,13 @@ Window::Window() : m_runner(this)
     addTyping("Paste as LaTeX", QKeySequence("Ctrl+Shift+V"), [this]
     {
         auto *editor = currentEditor();
-        if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text())) m_status->setText("Copy text or spreadsheet cells first");
+        if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text()))
+            m_status->setText(editor->typst() ? "Paste as LaTeX is for LaTeX files" : "Copy text or spreadsheet cells first");
     });
     addTyping("Picture…", {}, [this]
     {
         auto *editor = currentEditor();
-        if (!editor || editor->typst()) return;
+        if (!editor) return;
         const QString path = editor->property("path").toString();
         const QStringList chosen = QFileDialog::getOpenFileNames(this, "Insert picture", path.isEmpty() ? m_workspace : QFileInfo(path).absolutePath(),
             "Pictures (*.png *.jpg *.jpeg *.pdf *.eps)");
@@ -898,7 +900,10 @@ Window::Window() : m_runner(this)
         auto cursor = editor->textCursor();
         QString inner = cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
         int start = cursor.selectionStart();
-        cursor.insertText("`" + inner + "'");
+        const bool typst = editor->typst();
+        cursor.beginEditBlock();
+        cursor.insertText((typst ? "\"" : "`") + inner + (typst ? "\"" : "'"));
+        cursor.endEditBlock();
         cursor.setPosition(start + 1);
         cursor.setPosition(start + 1 + int(inner.size()), QTextCursor::KeepAnchor);
         editor->setTextCursor(cursor);
@@ -909,15 +914,15 @@ Window::Window() : m_runner(this)
     add("Sans serif", QKeySequence("Ctrl+Shift+A"), insert("\\textsf{\u2022}"));
     menu = insertMenu->addMenu("Math");
     add("Inline math", QKeySequence("Ctrl+Shift+M"), insert("$\u2022$"));
-    add("Display math", QKeySequence("Alt+Shift+M"), insert("\\[\n\u2022\n\\]"));
-    add("Equation", QKeySequence("Ctrl+Shift+N"), insert("\\begin{equation}\n\u2022\n\\end{equation}"));
+    add("Display math", QKeySequence("Alt+Shift+M"), insert("\\[\n    \u2022\n\\]"));
+    add("Equation", QKeySequence("Ctrl+Shift+N"), insert("\\begin{equation}\n    \u2022\n\\end{equation}"));
     add("Subscript", QKeySequence("Ctrl+Shift+D"), insert("_{\u2022}"));
     add("Superscript", QKeySequence("Ctrl+Shift+U"), insert("^{\u2022}"));
     add("Fraction \\frac", QKeySequence("Alt+Shift+F"), insert("\\frac{\u2022}{\u2022}"));
     add("Fraction \\dfrac", QKeySequence("Alt+Shift+D"), insert("\\dfrac{\u2022}{\u2022}"));
     add("Square root", QKeySequence("Ctrl+Shift+Q"), insert("\\sqrt{\u2022}"));
-    add("\\left", QKeySequence("Ctrl+Shift+L"), insert("\\left "));
-    add("\\right", QKeySequence("Ctrl+Shift+R"), insert("\\right "));
+    add("\\left", QKeySequence("Ctrl+Shift+L"), insert("\\left"));
+    add("\\right", QKeySequence("Ctrl+Shift+R"), insert("\\right"));
     menu = menuBar->addMenu("&Build");
     add("Build / stop", QKeySequence("F5"), [this] { build(); })->setShortcuts({QKeySequence("F5"), QKeySequence("F6")});
     menu->addSeparator();
@@ -997,9 +1002,22 @@ Window::Window() : m_runner(this)
     });
     menu->addSeparator();
     menu = menu->addMenu("PDF");
-    add("Zoom in PDF", QKeySequence::ZoomIn, [this] { m_pdf->setZoom(m_pdf->zoom() * 1.25); })->setShortcuts({QKeySequence("Ctrl+="), QKeySequence::ZoomIn});
-    add("Zoom out PDF", QKeySequence::ZoomOut, [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
-    add("Fit PDF width", QKeySequence("Ctrl+0"), [this] { m_pdf->fitWidth(); });
+    // The keys change what has the focus: the text or the PDF.
+    const auto textKeys = [this](int steps)
+    {
+        auto *editor = currentEditor();
+        if (!m_viaShortcut || !editor || !editor->hasFocus()) return false;
+        emit editor->fontZoomRequested(steps);
+        return true;
+    };
+    add("Zoom in PDF", QKeySequence::ZoomIn, [this, textKeys] { if (!textKeys(1)) m_pdf->setZoom(m_pdf->zoom() * 1.25); })->setShortcuts({QKeySequence("Ctrl+="), QKeySequence::ZoomIn});
+    add("Zoom out PDF", QKeySequence::ZoomOut, [this, textKeys] { if (!textKeys(-1)) m_pdf->setZoom(m_pdf->zoom() / 1.25); });
+    add("Fit PDF width", QKeySequence("Ctrl+0"), [this, textKeys]
+    {
+        QFont font = currentEditor() ? currentEditor()->font() : editorFont();
+        font.setPointSizeF(10.5);
+        if (textKeys(0)) setEditorFont(font); else m_pdf->fitWidth();
+    });
     add("Switch between text and PDF", QKeySequence("Ctrl+Alt+P"), [this]
     {
         if (m_pdfPane->isAncestorOf(QApplication::focusWidget()))
@@ -1429,7 +1447,7 @@ Window::Window() : m_runner(this)
         m_status->setText(QString("Replaced %1 occurrences").arg(editor->replaceAll(m_find->text(), m_replace->text(), findFlags())));
         updateFindCount();
     });
-    connect(close, &QToolButton::clicked, this, [this] { m_findBar->hide(); if (auto *editor = currentEditor()) editor->setFocus(); });
+    connect(close, &QToolButton::clicked, this, [this] { m_findBar->hide(); updateFindCount(); if (auto *editor = currentEditor()) editor->setFocus(); });
     auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_findBar);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escape, &QShortcut::activated, close, &QToolButton::click);
@@ -2147,7 +2165,7 @@ void Window::reloadSource(Editor *editor)
     QTextCursor cursor(editor->document());
     cursor.setPosition(prefix);
     cursor.setPosition(current.size() - suffix, QTextCursor::KeepAnchor);
-    cursor.insertText(text.mid(prefix, text.size() - prefix - suffix));
+    editor->keepPlace([&] { cursor.insertText(text.mid(prefix, text.size() - prefix - suffix)); });
     editor->markChanged(prefix, text.size() - suffix);
     editor->setProperty("bom", bytes.startsWith("\xef\xbb\xbf"));
     editor->setProperty("lineEnding", lineEndingOf(bytes));
@@ -2575,7 +2593,7 @@ void Window::noteLocation()
 {
     auto *editor = currentEditor();
     if (!editor) return;
-    Place here{editor, editor->lineNumber()};
+    Place here{editor, editor->lineNumber(), editor->textCursor().positionInBlock()};
     if (!m_navigating && m_here.editor && (m_here.editor != editor || qAbs(m_here.line - here.line) > 10))
     {
         m_back.append(m_here);
@@ -2599,7 +2617,7 @@ void Window::navigate(bool forward)
         to.append(m_here);
         m_navigating = true;
         m_tabs->setCurrentWidget(place.editor);
-        place.editor->goToLine(place.line);
+        place.editor->goToLine(place.line, place.column);
         noteLocation();
         m_navigating = false;
         return;
@@ -3482,6 +3500,7 @@ void Window::updateFindCount()
     auto *editor = currentEditor();
     int current = -1;
     int count = editor ? editor->countMatches(m_find->text(), findFlags(), &current) : 0;
+    for (auto *other : findChildren<Editor *>()) other->markMatches(other == editor && m_findBar->isVisible() ? m_find->text() : QString(), findFlags());
     m_findCount->setText(m_find->text().isEmpty() ? QString() : count == 0 ? "No results"
         : current < 0 ? QString("%1 result%2").arg(count).arg(count == 1 ? "" : "s") : QString("%1 of %2").arg(current + 1).arg(count));
 }

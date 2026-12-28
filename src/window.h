@@ -236,7 +236,7 @@ private:
     QIcon m_stopIcon;
     QLabel *m_status;
     // Navigation history: a jump of more than 10 lines, or another tab, leaves a place to go back to.
-    struct Place { QPointer<Editor> editor; int line = 0; };
+    struct Place { QPointer<Editor> editor; int line = 0; int column = 0; };
     QList<Place> m_back, m_forward;
     Place m_here;
     bool m_navigating = false;
