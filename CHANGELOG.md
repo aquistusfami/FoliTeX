@@ -39,15 +39,24 @@ works), and `\dfrac` moved to Alt+Shift+D.
 ### Typing
 - Closing halves for `$`, `\(`, `\[` and `\left(`, and `\end{…}` on Enter. One typed by hand
   takes the place of the one written ahead. Half-open intervals such as `$[0,1)$` work too.
-- Enter starts the next item of a list and Shift+Enter the next table row. Tab and Shift+Tab move
-  between table cells and nest list items.
+- Each key has one meaning. In a list, Enter starts the next item, Shift+Enter breaks the line, and Tab
+  and Shift+Tab move the whole item in or out. In a table, Shift+Enter starts a row, and Tab and
+  Shift+Tab go from cell to cell. In a snippet, Tab and Shift+Tab go to the next and previous mark.
+- Undo and redo (also Ctrl+Y) put the cursor and the selection back where they were, one command at a time.
+- The view stays where you read when you undo, turn word wrap on or off, resize the window, change the
+  text size, unfold, or replace all.
+- Suggestions stay out of comments and verbatim text, never replace words typed with an input method,
+  and know the commands and theorems of project files that are not open.
+- Ctrl+=, Ctrl+- and Ctrl+0 change the text size when the editor has the focus.
+- Find marks every match. Home goes to the text of the line first, then to its start.
+- Typst: lists go on with Enter, headings fold, and comments, math, pictures and tables follow Typst rules.
 - A table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
 - Paste or drop a picture to add it to the project with a figure around it, choose one with
   **Insert → Picture…**, or drag it from Files into the text.
 - Wrap the selection in an environment, change an environment's name at both ends, and move,
   duplicate or delete whole lines.
 - Suggest file names in `\includegraphics`, `\input` and `\addbibresource`, and `\bibitem` keys in
-  `\cite`. `\eqref` suggests equations first, and a comma after a `\cite` key goes on to the next.
+  `\cite`. `\eqref` suggests equations first.
 - Suggestions come from the current project only, and no longer appear on Shift or the arrow keys
   or swallow Enter.
 - Say when pasted text holds a `%` that would hide the rest of the line in the PDF.

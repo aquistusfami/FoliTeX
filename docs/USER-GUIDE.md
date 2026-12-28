@@ -23,11 +23,12 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
   environment (selected lines become the items of a list), and Insert → Change environment…
   renames both ends at once.
 - Lists: Enter at the end of an item starts the next `\item`; on an empty item it leaves the
-  list. Shift+Enter there breaks the line; on later lines of an item it starts the next one. Tab moves an
-  item into a list under the one above, Shift+Tab moves it back out.
+  list. Shift+Enter breaks the line inside the item. Tab moves the whole item into a list under the
+  one above, Shift+Tab moves it back out. Lists in Typst (`-`, `+`, `1.`) go on with Enter too.
 - Tables, matrices and `align`: Shift+Enter ends the row and starts the next one, Tab and
-  Shift+Tab go from cell to cell, Ctrl+Shift+J lines the columns up. Ctrl+T starts a new table.
-- Ctrl+Shift+V pastes as LaTeX: spreadsheet or CSV cells become a table, and in other text
+  Shift+Tab go from cell to cell, and Tab in the last cell starts a row. Ctrl+Shift+J lines the
+  columns up. Ctrl+T starts a new table.
+- Ctrl+Shift+V pastes as LaTeX: spreadsheet or CSV cells become a table, or rows of the table you are in, and in other text
   characters such as `%`, `&` and `_` are escaped.
 - Paste or drop a picture, or use Insert → Picture…, to add it to the project's `figures/` folder with a `figure` around it.
   `\includegraphics{`, `\input{` and `\addbibresource{` suggest the project's files.
@@ -222,7 +223,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Alt+Left / Alt+Right | Go back / forward through earlier cursor positions; in the PDF, Alt+Left goes back after a link or a page number |
 | Ctrl+Alt+Z | Distraction-free mode: only the editor (press again to restore) |
 | Ctrl+PgDown / Ctrl+PgUp | Next / previous tab |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom the PDF in / out / fit width |
+| Ctrl+= / Ctrl+- / Ctrl+0 | In the editor: larger / smaller / normal text. In the PDF: zoom in / out / fit width |
 | Shift+F5 | Present the PDF full screen from the current page (Esc ends) |
 | Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search, Git) / side bar |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
