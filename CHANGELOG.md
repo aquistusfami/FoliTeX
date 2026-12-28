@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- File, Edit, Insert and the other menus are a row at the top again, lined up with the side bar.
+  View → Menu bar hides it; the menus are then in the **⋯** button.
+
 ## 0.12.0 — 2026-12-28
 
 A calmer interface, typing aids for LaTeX, and a PDF view that keeps your place.

@@ -230,7 +230,9 @@ private:
     QLabel *m_title;
     QMenuBar *m_menuBar;
     QAction *m_menuBarAction;
+    QToolButton *m_menuButton;
     bool m_menuBarShown = false;
+    bool menusTucked() const { return !m_menuBarShown || !m_zenHidden.isEmpty(); } // a lone Alt shows them
     bool m_altAlone = false;
     bool m_viaShortcut = false; // an action is being triggered by its key, not from the menu
     QIcon m_stopIcon;
