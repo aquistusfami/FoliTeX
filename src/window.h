@@ -113,6 +113,7 @@ public:
     QString engine() const { return m_engine->currentText(); }
     void setEngine(const QString &name) { if (m_engine->findText(name) >= 0) m_engine->setCurrentText(name); }
     void showSettings();
+    void insertTable();
     // Built-in document templates, then the user's *.tex in templatesFolder(); text uses U+2022 placeholders.
     static QList<QPair<QString, QString>> builtinTemplates();
     static QString templatesFolder();
@@ -294,7 +295,7 @@ private:
     QFileSystemWatcher m_sourceWatcher;
     QTimer m_sourceReload;
     QSet<QString> m_changedSources;
-    QAction *m_renameLabel;
+    QList<QAction *> m_editorActions; // their keys work only while the text has the focus
     QTreeWidget *m_results;
     QPointer<Editor> m_searchOrigin;
     QPointer<QTimer> m_searchTimer;

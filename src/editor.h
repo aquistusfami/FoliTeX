@@ -23,6 +23,13 @@ QString findProgram(const QString &name);
 // True if a path named by document text leaves for a network server that fromFile is not on.
 // Windows opens //server paths over SMB and may send the user's credentials with the request.
 bool leavesServer(const QString &path, const QString &fromFile);
+extern const QStringList builtinEnvironments; // completion templates
+// LaTeX source helpers shared by editor.cpp and typing.cpp.
+bool escaped(const QTextDocument *document, int position); // an odd number of backslashes stands before it
+QString codeOf(const QString &line); // the line without its comment
+QString maskedSource(const QString &text, bool keepComments = false); // comments and verbatim text as spaces
+bool rawText(const QTextBlock &block); // the line starts inside a verbatim environment
+bool dollarMathOpen(const QTextBlock &block); // the line starts inside $…$
 
 class SmoothScroll : public QObject
 {
@@ -79,6 +86,7 @@ public:
     QStringList bibliographies() const;
     static QString spellingText(const QString &text);
     bool definitionAt(QString &path, int &line) const;
+    bool macroAt(QString &path, int &line) const; // likewise for a command, an environment or an \\input under the caret
     int lineNumber() const;
     void toggleComment();
     // Undo/redo one text change; the wrap-indent format steps around it go along (see applyWrapIndent).
@@ -94,6 +102,19 @@ public:
     // Inserts text whose U+2022 marks are placeholders; a selection fills the first one.
     void insertTemplate(QString text);
     void insertEnvironment();
+    // Typing aids (typing.cpp).
+    void insertTable(int rows, int columns, bool caption);
+    static QList<QStringList> cellsOf(const QString &text); // of copied spreadsheet or CSV text; empty unless it has columns
+    bool insertCells(const QList<QStringList> &rows);
+    bool pasteAsLatex(const QString &text); // cells as a table, other text with its special characters escaped
+    bool alignColumns(); // pads the cells of the table around the cursor
+    static QStringList environmentNames(); // the usual ones, to choose from
+    QString environmentName() const; // the one around the cursor, or empty
+    bool renameEnvironment(const QString &name);
+    void wrapInEnvironment(const QString &name);
+    void moveLines(int step);
+    void duplicateLines();
+    void deleteLines();
     void closeEnvironment();
     static QString closingFor(const QString &textBefore);
     static QList<OutlineEntry> outline(const QString &text, bool typst = false);
@@ -124,6 +145,8 @@ signals:
     void agentRequested(); // the selection bar's Ask agent button
     void wordWrapToggled(bool on);
     void previewReady();
+    void notice(const QString &text); // for the status bar
+    void openRequested(const QString &path); // a file dropped on the text
     void fontZoomRequested(int steps); // Ctrl+wheel; the window resizes every editor
 protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
@@ -136,6 +159,8 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *object, QEvent *event) override;
+    bool canInsertFromMimeData(const QMimeData *source) const override;
+    void insertFromMimeData(const QMimeData *source) override;
 private:
     enum class Context { Command, Environment, Reference, Citation, Name };
     QCompleter *m_completion;
@@ -150,7 +175,26 @@ private:
     QTimer m_scanTimer;
     void complete(const QString &text);
     void updateCompletion(bool request);
-    bool jumpPlaceholder(int step);
+    bool jumpPlaceholder(int step, bool inside = false);
+    bool typeDollar();
+    bool typeDelimiter(QChar typed);
+    bool mathAtCursor() const;
+    bool enterBlock();
+    bool nextRow();
+    bool jumpCell(int step);
+    struct Item;
+    bool itemAtCursor(Item &item) const;
+    void rewriteItem(const Item &item, const QTextBlock &from, const QTextBlock &to, QStringList head, const QString &indent, const QStringList &tail);
+    bool nestItem();
+    bool unnestItem();
+    bool leaveList();
+    bool projectLoads(const QString &package) const;
+    static QString environmentBody(const QString &name);
+    static QString environmentSkeleton(const QString &name);
+    static QString figure(const QString &path);
+    void insertFigure(const QString &path);
+    QStringList projectFiles(const QString &command) const;
+    std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();
     SmoothScroll *m_smooth;
     QWidget *m_gutter;

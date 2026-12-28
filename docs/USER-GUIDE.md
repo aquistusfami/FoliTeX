@@ -17,6 +17,21 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
   `\addbibresource`/`\bibliography`), your own `\newcommand`s, package/class names from the installed TeX Live, and
   the commands of the packages you load (curated for ~45 common packages, read from the
   `.sty` for the rest).
+- Pairs close themselves: brackets, `$…$`, `\(…\)`, `\[…\]`, `\left(…\right)`. Typing the closing
+  half steps over it, and typing a bracket, `$` or `"` with text selected puts it around the text.
+- Enter after `\begin{…}` writes the missing `\end{…}`. Ctrl+E with text selected wraps it in an
+  environment (selected lines become the items of a list), and Insert → Change environment…
+  renames both ends at once.
+- Lists: Shift+Enter starts the next `\item`; on an empty item it leaves the list. Tab moves an
+  item into a list under the one above, Shift+Tab moves it back out.
+- Tables, matrices and `align`: Shift+Enter ends the row and starts the next one, Tab and
+  Shift+Tab go from cell to cell, Ctrl+Shift+J lines the columns up. Ctrl+T starts a new table.
+- Ctrl+Shift+V pastes as LaTeX: spreadsheet or CSV cells become a table, and in other text
+  characters such as `%`, `&` and `_` are escaped.
+- Paste or drop a picture to add it to the project's `figures/` folder with a `figure` around it.
+  `\includegraphics{`, `\input{` and `\addbibresource{` suggest the project's files.
+- F12 opens the definition of the label, citation, command, theorem environment or `\input` file
+  under the cursor.
 - Hover a formula (`$…$`, `\[…\]`, `align`, …) or an `\includegraphics` to preview it;
   formulas render in the background with your preamble's math packages and macros.
 - Fold environments and sections from the gutter (the arrows appear under the pointer) or with Ctrl+Shift+[ / Ctrl+Shift+].
@@ -176,10 +191,14 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+Shift+D / Ctrl+Shift+U | Subscript `_{}` / superscript `^{}` |
 | Alt+Shift+F / Ctrl+Shift+F / Ctrl+Shift+Q | `\frac{}{}` / `\dfrac{}{}` / `\sqrt{}` |
 | Ctrl+Shift+L / Ctrl+Shift+R | `\left` / `\right` |
-| Ctrl+Shift+I / Ctrl+E | `\item` / insert an environment |
-| Shift+Enter | New `\item` (or `\task`) on the next line, inside a list |
+| Ctrl+Shift+I / Ctrl+E | `\item` / insert an environment, or wrap the selection in one |
+| Shift+Enter | Next `\item`, or next row of a table or matrix |
 | Alt+Return | Close the last open environment or brace |
-| Tab / Shift+Tab | Indent / outdent the selected lines |
+| Tab / Shift+Tab | Next / previous table cell; nest / unnest a list item; indent / outdent the selected lines |
+| Ctrl+T / Ctrl+Shift+J | New table / align its columns |
+| Ctrl+Shift+V | Paste as LaTeX |
+| Alt+Up / Alt+Down | Move the line or the selected lines |
+| Ctrl+D / Ctrl+Shift+K | Duplicate / delete the line |
 | Ctrl+/ | Toggle comment |
 | Ctrl+Shift+[ / Ctrl+Shift+] / Ctrl+Alt+] | Fold / unfold at the cursor / unfold all |
 | Ctrl+, | Settings |
