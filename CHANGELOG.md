@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
-  button. The agent no longer needs a separate window.
-- The Windows portable build can update itself from GitHub Releases. It checks once a day,
-  which you can turn off in the Help menu, and installs only updates signed by the maintainer.
 - A calmer interface in the style of native macOS editors, in both themes: one icon set, a
   title that marks unsaved changes, and one row of controls. All menus are in the **⋯** button.
   View → Menu bar brings the classic row back, and a lone Alt shows it once.
@@ -25,12 +21,9 @@
   no repository.
 - A document of another project that has no PDF yet no longer stands beside the previous
   project's PDF and problems.
-- Fix the PDF losing its place, and showing a wrong page number, when its pane changed width.
 - Fix **Close environment** adding a second `\end` when the environment was already closed.
 - Fix a new file getting its extension twice when you type it with the name.
-- Fix a blank PDF and a busy processor core when a page was almost exactly as high as the view.
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
-- Fix one undo after pasting whole lines also taking back the edit before it, with word wrap on.
 - Typing aids for LaTeX: closing halves for `$`, `\(`, `\[` and `\left(`; `\end{…}` on Enter; Tab and
   Shift+Tab between table cells and to nest list items; Shift+Enter for the next row or item.
 - New table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
@@ -40,6 +33,28 @@
 - Wrap the selection in an environment, change an environment's name at both ends, and move,
   duplicate or delete whole lines.
 - **Go to definition** also finds commands, theorem environments and included files.
+
+## 0.11.0 — 2026-12-27
+
+The Windows build gets an embedded agent terminal and can update itself.
+
+### Downloads
+- **Windows x64** — Extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.11.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.11.0/docs/INSTALL.md).
+
+Version 0.10.1 and earlier cannot update themselves. On Windows, replace them by hand this once.
+
+### Added
+- Embed the Agent terminal in Windows builds, with scrollback, text selection and a Stop
+  button. The agent no longer needs a separate window.
+- The Windows portable build can update itself from GitHub Releases. It checks once a day,
+  which you can turn off in the Help menu, and installs only updates signed by the maintainer.
+
+### Fixed
+- A blank PDF and a busy processor core when a page was almost exactly as high as the view.
+- The PDF losing its place, and showing a wrong page number, when its pane changed width.
+- One undo after pasting whole lines also taking back the edit before it, with word wrap on.
 
 ## 0.10.1 — 2026-12-25
 
