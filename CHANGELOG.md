@@ -2,8 +2,23 @@
 
 ## Unreleased
 
-- A calmer interface in the style of native macOS editors, in both themes: one icon set, a
-  title that marks unsaved changes, and one row of controls. All menus are in the **⋯** button.
+## 0.12.0 — 2026-12-28
+
+A calmer interface, typing aids for LaTeX, and a PDF view that keeps your place.
+
+![LaTeX source and PDF in FoliTeX](https://raw.githubusercontent.com/aquistusfami/FoliTeX/v0.12.0/docs/screenshot.png)
+
+### Downloads
+- **Windows x64** — FoliTeX 0.11.0 can update itself: see the Help menu. Otherwise extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.12.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.12.0/docs/INSTALL.md).
+
+Two shortcuts changed: **Find in files** is Ctrl+Shift+F, as in other editors (Ctrl+Alt+F still
+works), and `\dfrac` moved to Alt+Shift+D.
+
+### Interface
+- A new look in the style of native macOS editors, in both themes: one icon set, a title that
+  marks unsaved changes, and one row of controls. All menus are in the **⋯** button.
   View → Menu bar brings the classic row back, and a lone Alt shows it once.
 - The bottom panel stays closed until there is something to show. Error and warning counts
   appear only when there are any.
@@ -11,61 +26,63 @@
   and works the same way.
 - The bottom panel's tabs share one look: lists with the place on the right, one fixed-width
   font, and agent terminal colours that fit each theme. Diffs mark added and removed lines.
-- More open files than fit: a button beside the tabs lists them all. Tabs have a right-click
-  menu to close, close the others, reveal the file or copy its path.
+- When more files are open than fit, a button beside the tabs lists them all. Tabs have a
+  right-click menu to close, close the others, reveal the file or copy its path.
 - The PDF bar names the PDF. Present has a button there; Focus moved to the footer, and
   both can be left with the mouse.
 - Buttons in dialogs say what they do. When a file has changed on disk, keeping your edits is
   now the default, not overwriting the file.
 - The Git panel offers only the actions that can work now, and says plainly when a folder has
   no repository.
-- A document of another project that has no PDF yet no longer stands beside the previous
-  project's PDF and problems.
-- Fix **Close environment** adding a second `\end` when the environment was already closed.
-- Fix a new file getting its extension twice when you type it with the name.
-- Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
-- Typing aids for LaTeX: closing halves for `$`, `\(`, `\[` and `\left(`; `\end{…}` on Enter; Tab and
-  Shift+Tab between table cells and to nest list items; Enter for the next item, Shift+Enter for the
-  next row.
-- New table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
-- Paste or drop a picture to add it to the project with a figure around it.
-- **Insert → Picture…** chooses the file, and a picture can be dragged from Files into the text.
-- **Save PDF as…** in the File menu and the PDF's right-click menu.
-- Say when pasted text holds a `%` that would hide the rest of the line in the PDF.
-- `\end{…}` typed by hand replaces the one Enter had already written.
-- `\cite` also suggests the `\bibitem` keys of the document.
-- After a failed build F8 goes to the first error, not to an earlier warning.
-- Zooming the PDF keeps the middle of the page in the middle, and each document has its own zoom.
-- Half-open intervals such as `$[0,1)$` leave no stray bracket behind, and `\right)`, `\]` or `\)`
-  typed by hand takes the place of the one written ahead.
-- `\eqref` suggests equations first. A comma after an accepted `\cite` key goes on to the next key.
-- The formula preview no longer shows an equation number, which could be wrong.
-- Find in the PDF searches while you type.
-- **Find in files** names the folder it searches, and takes the project of a document from
-  elsewhere. A click on a result selects the match.
-- Tab goes from Find to Replace.
-- While presenting, a number and Enter go to that slide, and B shows a black screen.
 - Labels in the Outline can be hidden with a right-click.
-- Git no longer lists the build folder of a project.
-- The Vietnamese article template builds without a warning.
-- Suggest file names in `\includegraphics`, `\input` and `\addbibresource`. Suggestions come from the
-  current project only, and no longer appear on Shift or the arrow keys or swallow Enter.
+
+### Typing
+- Closing halves for `$`, `\(`, `\[` and `\left(`, and `\end{…}` on Enter. One typed by hand
+  takes the place of the one written ahead. Half-open intervals such as `$[0,1)$` work too.
+- Enter starts the next item of a list and Shift+Enter the next table row. Tab and Shift+Tab move
+  between table cells and nest list items.
+- A table dialog, column alignment, and **Paste as LaTeX** for spreadsheet cells and plain text.
+- Paste or drop a picture to add it to the project with a figure around it, choose one with
+  **Insert → Picture…**, or drag it from Files into the text.
 - Wrap the selection in an environment, change an environment's name at both ends, and move,
   duplicate or delete whole lines.
+- Suggest file names in `\includegraphics`, `\input` and `\addbibresource`, and `\bibitem` keys in
+  `\cite`. `\eqref` suggests equations first, and a comma after a `\cite` key goes on to the next.
+- Suggestions come from the current project only, and no longer appear on Shift or the arrow keys
+  or swallow Enter.
+- Say when pasted text holds a `%` that would hide the rest of the line in the PDF.
 - **Go to definition** also finds commands, theorem environments and included files.
-- **Find in files** is Ctrl+Shift+F, as in other editors; Ctrl+Alt+F still works. `\dfrac` moved to
-  Alt+Shift+D.
-- Escape while naming a new file or folder takes it back.
-- Cancel in the spelling dictionary dialog no longer starts the check.
-- An agent that ends with an error, or on Ctrl+C, no longer asks to save a scrollback buffer.
-- Opening the find row or the bottom panel in a small window no longer moves the PDF.
-- The filter in Problems stays on after a rebuild, and is off while the panel is too narrow to show it.
-- A click on the **⋯** of a folded line unfolds it. A right-click beside the text no longer folds.
-- Dark PDF pages keep the colours of figures: red stays red and blue stays blue.
-- A PDF opens again at the page where you left it. Alt+Left in the PDF goes back after a link or a
-  page number.
-- The PDF page box takes the whole number: type it and press Enter, or Escape to stay.
-- The second half of a double-click on Present no longer skips a slide.
+- **Find in files** names the folder it searches, and takes the project of a document from
+  elsewhere. A click on a result selects the match. Tab goes from Find to Replace.
+
+### PDF
+- A PDF opens again at the page where you left it, and each document has its own zoom. Alt+Left in
+  the PDF goes back after a link or a page number.
+- **Save PDF as…** in the File menu and the PDF's right-click menu.
+- Dark pages keep the colours of figures: red stays red and blue stays blue.
+- Find in the PDF searches while you type. The page box takes the whole number: press Enter to go,
+  or Escape to stay.
+- Zooming keeps the middle of the page in the middle.
+- While presenting, a number and Enter go to that slide, and B shows a black screen.
+
+### Fixed
+- Undo after replacing all, renaming in the project or an edit from a live session going to the top of the text.
+- `\begin{itemize}` typed in full becoming `\begin{iitemize}` on Enter, as with every environment.
+- **Close environment** adding a second `\end` when the environment was already closed.
+- A new file getting its extension twice when you type it with the name. Escape while naming a new
+  file or folder now takes it back.
+- The keyboard focus after closing the command palette or quick open: it returns to the text.
+- The previous project's PDF and problems staying beside a document of another project.
+- After a failed build, F8 going to an earlier warning instead of the first error.
+- The formula preview showing an equation number that could be wrong.
+- Cancel in the spelling dictionary dialog starting the check.
+- An agent that ends with an error, or on Ctrl+C, asking to save a scrollback buffer.
+- The PDF moving when the find row or the bottom panel opened in a small window.
+- The filter in Problems being lost after a rebuild, or hidden but active in a narrow panel.
+- A click on the **⋯** of a folded line not unfolding it, and a right-click beside the text folding.
+- A double-click on Present skipping a slide.
+- Git listing the build folder of a project.
+- The Vietnamese article template building with a warning.
 
 ## 0.11.0 — 2026-12-28
 

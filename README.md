@@ -15,9 +15,13 @@ It needs no account and no cloud service.
 - **Build and preview** with pdfLaTeX, LuaLaTeX, XeLaTeX or Typst. Errors link to their
   line, and SyncTeX jumps between LaTeX source and PDF.
 - **Completion** for commands, labels, citations and your own macros across the project.
+- **Less typing**: closing brackets and `\end{…}`, the next `\item` on Enter, Tab between
+  table cells, a table dialog, and pictures or spreadsheet cells pasted as LaTeX.
 - **Formula and figure previews** when you hover over them in the source.
 - **Project tools**: outline, Find in Files, label rename, Git, Zotero citations, spelling
   checks and Overleaf ZIP import.
+- **Comfortable reading**: a PDF opens where you left it, with dark pages, search and a
+  presentation mode.
 - **Safe files**: atomic saves, local history, and no overwriting of unsaved edits.
 - **Coding agents**: run Claude Code, Codex, Gemini CLI and others in the project folder,
   then review what they changed.
@@ -30,7 +34,7 @@ The [user guide](docs/USER-GUIDE.md) covers every feature, shortcut and known li
 |---|---|
 | Arch Linux | Install the package from the [latest release](https://github.com/aquistusfami/FoliTeX/releases/latest) with `pacman -U` |
 | Debian 13, Ubuntu 25.04 and newer | [Build from source](docs/INSTALL.md#installing-on-linux-from-source) |
-| Windows x64 (experimental, unsigned) | Extract the portable ZIP from the [latest release](https://github.com/aquistusfami/FoliTeX/releases/latest) |
+| Windows x64 (experimental, unsigned) | Extract the portable ZIP from the [latest release](https://github.com/aquistusfami/FoliTeX/releases/latest). It can then update itself |
 | macOS (experimental) | [Build from source](docs/INSTALL.md#macos-experimental) |
 
 Compilers are separate: install TeX Live with `latexmk` for LaTeX, or the `typst` CLI for

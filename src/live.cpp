@@ -44,7 +44,7 @@ void apply(Editor *editor, const QString &current, const QString &next)
 {
     if (current == next) return;
     const auto edit = difference(current, next);
-    QTextCursor cursor(editor->document());
+    auto cursor = editor->textCursor(); // undo returns to where it stands now
     cursor.beginEditBlock();
     cursor.setPosition(edit.first);
     cursor.setPosition(edit.end, QTextCursor::KeepAnchor);

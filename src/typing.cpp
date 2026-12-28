@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTextBlock>
 #include <QUrl>
 #include <algorithm>
@@ -275,6 +276,23 @@ QString Editor::figure(const QString &path)
 }
 
 // Shift+Enter in a table: ends this row and starts one with as many cells.
+// Moving the cursor inside an edit block, or by undo, scrolls to the top, because the new lines have no layout yet.
+void Editor::keepView(int top)
+{
+    verticalScrollBar()->setValue(top);
+    ensureCursorVisible();
+}
+
+void Editor::asOneEdit(const std::function<void(QTextCursor &)> &edit)
+{
+    const int top = verticalScrollBar()->value();
+    auto cursor = textCursor();
+    cursor.beginEditBlock();
+    edit(cursor);
+    cursor.endEditBlock();
+    keepView(top);
+}
+
 bool Editor::nextRow()
 {
     if (typst() || textCursor().hasSelection() || rawText(textCursor().block())) return false;
@@ -296,22 +314,22 @@ bool Editor::nextRow()
         cells = std::max(1, int(columns.remove(argument).count(QRegularExpression("[A-Za-z]"))));
     }
     const QString text = block.text(), code = codeOf(text);
-    auto cursor = textCursor();
-    cursor.beginEditBlock();
-    int end = int(code.size());
-    while (end > 0 && code[end - 1].isSpace()) --end;
-    if (block != first && !ruleLine(code) && !rowOf(text).ended)
+    asOneEdit([&](QTextCursor &cursor)
     {
-        cursor.setPosition(block.position() + end);
-        cursor.insertText(" \\\\");
-    }
-    cursor.movePosition(QTextCursor::EndOfBlock);
-    setTextCursor(cursor);
-    QStringList marks(cells, "\u2022");
-    m_placeholders.clear();
-    m_placeholder = -1;
-    insertTemplate(QString(block == first ? "\n    " : "\n") + marks.join(" & ") + (table ? " \\\\" : ""));
-    cursor.endEditBlock();
+        int end = int(code.size());
+        while (end > 0 && code[end - 1].isSpace()) --end;
+        if (block != first && !ruleLine(code) && !rowOf(text).ended)
+        {
+            cursor.setPosition(block.position() + end);
+            cursor.insertText(" \\\\");
+        }
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        setTextCursor(cursor);
+        QStringList marks(cells, "\u2022");
+        m_placeholders.clear();
+        m_placeholder = -1;
+        insertTemplate(QString(block == first ? "\n    " : "\n") + marks.join(" & ") + (table ? " \\\\" : ""));
+    });
     m_completion->popup()->hide();
     return true;
 }
@@ -529,7 +547,7 @@ bool Editor::alignColumns()
         }
     }
     if (lines.isEmpty()) return false;
-    QTextCursor edit(document());
+    auto edit = textCursor(); // undo returns to where it stands now
     edit.beginEditBlock();
     for (const auto &[block, row] : lines)
     {
@@ -671,7 +689,7 @@ bool Editor::renameEnvironment(const QString &name)
 {
     const auto around = environmentAround(maskedSource(toPlainText()), textCursor().position());
     if (around.begin < 0) return false;
-    QTextCursor edit(document());
+    auto edit = textCursor(); // undo returns to where it stands now
     edit.beginEditBlock();
     for (int at : {around.end, around.begin}) // from the end, so the first offset stays right
     {
@@ -734,7 +752,7 @@ void Editor::moveLines(int step)
     const QString text = other.text();
     const int shift = (int(text.size()) + 1) * step, anchor = cursor.anchor() + shift, position = cursor.position() + shift;
     const int firstAt = first.position(), lastEnd = last.position() + last.length() - 1;
-    QTextCursor edit(document());
+    auto edit = textCursor(); // undo returns to where it stands now
     edit.beginEditBlock();
     if (step < 0)
     {
