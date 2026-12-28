@@ -1,101 +1,101 @@
 [Background]
 Bold=false
-Color=20,20,20
+Color=28,28,30
 Transparency=false
 
 [BackgroundIntense]
-Bold=true
-Color=20,20,20
+Bold=false
+Color=28,28,30
 Transparency=false
 
 [Color0]
 Bold=false
-Color=63,63,63
+Color=72,72,78
 Transparency=false
 
 [Color0Intense]
-Bold=true
-Color=112,144,128
+Bold=false
+Color=142,142,149
 Transparency=false
 
 [Color1]
 Bold=false
-Color=112,80,80
+Color=255,105,97
 Transparency=false
 
 [Color1Intense]
-Bold=true
-Color=220,163,163
+Bold=false
+Color=255,138,130
 Transparency=false
 
 [Color2]
 Bold=false
-Color=96,180,138
+Color=99,207,128
 Transparency=false
 
 [Color2Intense]
-Bold=true
-Color=114,213,163
+Bold=false
+Color=135,224,158
 Transparency=false
 
 [Color3]
 Bold=false
-Color=223,175,143
+Color=245,184,61
 Transparency=false
 
 [Color3Intense]
-Bold=true
-Color=240,223,175
+Bold=false
+Color=255,208,107
 Transparency=false
 
 [Color4]
 Bold=false
-Color=154,184,215
+Color=100,170,255
 Transparency=false
 
 [Color4Intense]
-Bold=true
-Color=148,191,243
+Bold=false
+Color=148,198,255
 Transparency=false
 
 [Color5]
 Bold=false
-Color=220,140,195
+Color=215,154,192
 Transparency=false
 
 [Color5Intense]
-Bold=true
-Color=236,147,211
+Bold=false
+Color=236,180,214
 Transparency=false
 
 [Color6]
 Bold=false
-Color=140,208,211
+Color=110,200,215
 Transparency=false
 
 [Color6Intense]
-Bold=true
-Color=147,224,227
+Bold=false
+Color=150,221,233
 Transparency=false
 
 [Color7]
 Bold=false
-Color=220,220,204
+Color=210,210,215
 Transparency=false
 
 [Color7Intense]
-Bold=true
+Bold=false
 Color=255,255,255
 Transparency=false
 
 [Foreground]
 Bold=false
-Color=210,215,222
+Color=235,235,238
 Transparency=false
 
 [ForegroundIntense]
-Bold=true
-Color=220,220,204
+Bold=false
+Color=235,235,238
 Transparency=false
 
 [General]

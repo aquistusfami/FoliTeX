@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QProcessEnvironment>
+#include <QSettings>
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
@@ -319,7 +320,7 @@ struct WindowsTerminal::Screen
 WindowsTerminal::WindowsTerminal(QWidget *parent)
     : QWidget(parent), m_screen(std::make_unique<Screen>()), m_session(std::make_shared<Session>())
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    setFont(monoFont());
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::IBeamCursor);
     m_screen->session = m_session.get();
@@ -365,12 +366,22 @@ WindowsTerminal::WindowsTerminal(QWidget *parent)
         return c;
     }();
     vterm_screen_set_callbacks(m_screen->screen, &callbacks, m_screen.get());
-    auto foreground = lightTheme() ? 32 : 224;
-    auto background = lightTheme() ? 255 : 26;
+    auto foreground = lightTheme() ? 29 : 235;
+    auto background = lightTheme() ? 255 : 28;
     VTermColor fg, bg;
     vterm_color_rgb(&fg, foreground, foreground, foreground);
     vterm_color_rgb(&bg, background, background, background);
     vterm_state_set_default_colors(m_screen->state, &fg, &bg);
+    // The sixteen colours of the scheme that the other platforms use.
+    const QSettings scheme(lightTheme() ? ":/folitex-light.colorscheme" : ":/folitex-dark.colorscheme", QSettings::IniFormat);
+    for (int i = 0; i < 16; ++i)
+    {
+        const QStringList rgb = scheme.value(QString("Color%1%2/Color").arg(i % 8).arg(i < 8 ? "" : "Intense")).toStringList();
+        if (rgb.size() != 3) continue;
+        VTermColor entry;
+        vterm_color_rgb(&entry, uint8_t(rgb[0].toInt()), uint8_t(rgb[1].toInt()), uint8_t(rgb[2].toInt()));
+        vterm_state_set_palette_color(m_screen->state, i, &entry);
+    }
     vterm_screen_reset(m_screen->screen, 1);
     vterm_output_set_callback(m_screen->term, [](const char *bytes, size_t count, void *data)
     {
@@ -439,7 +450,7 @@ void WindowsTerminal::resizeEvent(QResizeEvent *) { resizeTerminal(); }
 void WindowsTerminal::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), lightTheme() ? Qt::white : QColor(26, 26, 26));
+    painter.fillRect(rect(), themeColor("#0E1514"));
     const auto &s = *m_screen;
     const auto [from, to] = std::minmax(s.anchor, s.head);
     for (int row = 0; row < s.rows; ++row)

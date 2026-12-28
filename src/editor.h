@@ -15,6 +15,7 @@ class QLabel;
 void setLightTheme(bool on);
 bool lightTheme();
 QColor themeColor(const QString &dark);
+QFont monoFont(double points = 10); // the one fixed-width face of the editor, logs, diffs and terminal
 QString themed(QString text); // every mapped #RRGGBB in a style sheet or SVG
 
 // What to pass QProcess for a tool on PATH: Windows would try a bare name in the current folder before PATH.

@@ -3,6 +3,7 @@
 #include "gitpanel.h"
 #include "live.h"
 #include "palette.h"
+#include "widgets.h"
 #include <QApplication>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -506,21 +507,12 @@ void BuildRunner::stop()
 #endif
 }
 
-// Renders an SVG icon whose strokes use currentColor; 3x density stays sharp at fractional scales.
-static QPixmap svgPixmap(const char *svg, const char *color, int size);
-
-// A stroked 16-unit path as a button's face, replacing its text: the same drawn icons as the panel header.
-static void setGlyph(QAbstractButton *button, const char *path)
+// An icon of the bundled set (src/icons, by name) in one colour; 3x density stays sharp at fractional scales.
+static QPixmap iconPixmap(const QString &name, const QString &color = "#BEC9C6", int size = 18)
 {
-    const QByteArray svg = QByteArray(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d=")") + path + R"("/></svg>)";
-    button->setText({});
-    button->setIcon(QIcon(svgPixmap(svg.constData(), "#BEC9C6", 14)));
-    button->setIconSize(QSize(14, 14));
-}
-
-static QPixmap svgPixmap(const char *svg, const char *color, int size)
-{
-    QByteArray data = themed(QString::fromUtf8(svg).replace("currentColor", color)).toUtf8();
+    QFile file(":/icons/" + name + ".svg");
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QByteArray data = file.readAll().replace("<path ", "<path fill=\"" + themeColor(color).name().toUtf8() + "\" ");
     QBuffer buffer(&data);
     QImageReader reader(&buffer, "svg");
     reader.setScaledSize(QSize(size * 3, size * 3));
@@ -529,59 +521,95 @@ static QPixmap svgPixmap(const char *svg, const char *color, int size)
     return pixmap;
 }
 
-// Build state beside the counts: a red circle with the error count, a green tick after a clean build.
-static void styleProblemCounters(QToolButton *errorCount, QToolButton *warningCount, bool built, bool succeeded = false)
+static QIcon plainIcon(const QString &name, const QString &color = "#BEC9C6")
 {
-    static const char *errorSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/></svg>)";
-    static const char *cleanSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="currentColor"/><path d="M5.2 8.2l1.9 1.9 3.8-4.2" fill="none" stroke="#0E1514" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
-    const bool clean = built && succeeded && errorCount->text() == "0";
-    static const char *warningSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3.2m0 1.6v.1"/></svg>)";
-    const QByteArray mutedHex = themeColor("#899391").name().toUtf8(); // outline: inactive until a build
-    const QByteArray errHex = built ? themeColor("#FFB4AB").name().toUtf8() : mutedHex;
-    const QByteArray warnHex = built ? themeColor("#CCA700").name().toUtf8() : mutedHex;
-    const QByteArray okHex = themeColor("#3FB950").name().toUtf8();
-    errorCount->setIcon(QIcon(svgPixmap(clean ? cleanSvg : errorSvg, clean ? okHex.constData() : errHex.constData(), 14)));
-    warningCount->setIcon(QIcon(svgPixmap(warningSvg, warnHex.constData(), 14)));
-    const QString style = built ? QString() : themed("color:#899391;");
-    errorCount->setStyleSheet(style);
-    warningCount->setStyleSheet(style);
-    errorCount->setToolTip(built ? "Errors · F8" : "Build to check for problems");
-    errorCount->setAccessibleName("Errors");
-    warningCount->setAccessibleName("Warnings");
-    warningCount->setToolTip(built ? "Warnings" : "Build to check for problems");
+    QIcon icon(iconPixmap(name, color));
+    icon.addPixmap(iconPixmap(name, color), QIcon::Selected); // Qt tints the icon of a selected row otherwise
+    return icon;
 }
 
-// Glyphs and colours in the style of VS Code's Seti icon theme (drawn for FoliTeX, not copied).
+// An icon as a button's face, replacing its text.
+static void setGlyph(QAbstractButton *button, const QString &name, int size = 16, const QString &color = "#BEC9C6")
+{
+    button->setText({});
+    button->setIcon(QIcon(iconPixmap(name, color)));
+    button->setIconSize(QSize(size, size));
+}
+
 static QIcon fileIcon(const QString &fileName)
 {
     static QHash<QString, QIcon> icons;
-    QString suffix = QFileInfo(fileName).suffix().toLower();
-    if (auto found = icons.constFind(suffix); found != icons.cend()) return *found;
-    static const char *tex = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 3.5h10v2.2H9.2V13H6.8V5.7H3z" fill="currentColor"/></svg>)";
-    static const char *bib = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 2.5h8v9H5.6A1.6 1.6 0 0 0 4 13.1zM5.6 12.3H12v1.2H5.6a.6.6 0 0 1 0-1.2z" fill="currentColor"/></svg>)";
-    static const char *style = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="4" width="11" height="1.4" rx=".7"/><rect x="2.5" y="7.3" width="11" height="1.4" rx=".7"/><rect x="2.5" y="10.6" width="11" height="1.4" rx=".7"/><circle cx="5.5" cy="4.7" r="1.7"/><circle cx="10.5" cy="8" r="1.7"/><circle cx="7" cy="11.3" r="1.7"/></svg>)";
-    static const char *pdf = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 2h5.5L12.5 5v9H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 8.5h4.5M6 11h3" stroke="currentColor" stroke-width="1.3"/></svg>)";
-    static const char *image = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 11.5l3-3.5 2.2 2.3 1.6-1.5 2.2 2.7z" fill="currentColor"/></svg>)";
-    static const char *other = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 5h9M3.5 8h9M3.5 11h6"/></svg>)";
-    static const QHash<QString, std::pair<const char *, const char *>> kinds = {
-        {"tex", {tex, "#8DC149"}}, {"ltx", {tex, "#8DC149"}}, {"typ", {tex, "#79BFD6"}}, {"bib", {bib, "#CBCB41"}},
-        {"sty", {style, "#A074C4"}}, {"cls", {style, "#A074C4"}}, {"pdf", {pdf, "#CC3E44"}},
-        {"png", {image, "#A074C4"}}, {"jpg", {image, "#A074C4"}}, {"jpeg", {image, "#A074C4"}}, {"svg", {image, "#A074C4"}}};
-    auto [svg, color] = kinds.value(suffix, {other, "#899391"});
-    QIcon icon(svgPixmap(svg, color, 16));
-    icons.insert(suffix, icon);
-    return icon;
+    static const QHash<QString, QString> names = {{"tex", "doc_text"}, {"ltx", "doc_text"}, {"typ", "doc_text"}, {"bib", "book"},
+        {"sty", "doc_plaintext"}, {"cls", "doc_plaintext"}, {"pdf", "doc_richtext"},
+        {"png", "photo"}, {"jpg", "photo"}, {"jpeg", "photo"}, {"svg", "photo"}};
+    const QString suffix = QFileInfo(fileName).suffix().toLower();
+    auto found = icons.constFind(suffix);
+    if (found == icons.cend()) found = icons.insert(suffix, plainIcon(names.value(suffix, "doc")));
+    return *found;
 }
 
 namespace
 {
-// No folder icons, only chevrons, like VS Code's explorer.
 class FileIconProvider : public QAbstractFileIconProvider
 {
 public:
     QIcon icon(IconType) const override { return {}; }
-    QIcon icon(const QFileInfo &info) const override { return info.isDir() ? QIcon() : fileIcon(info.fileName()); }
+    QIcon icon(const QFileInfo &info) const override { return info.isDir() ? plainIcon("folder", "#81D5CC") : fileIcon(info.fileName()); }
 };
+
+// The grey track the tabs sit on; the selected tab is a capsule on it.
+class TabTrack : public QObject
+{
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() != QEvent::Paint) return false;
+        auto *bar = static_cast<QWidget *>(object);
+        QPainter painter(bar);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(themeColor("#1F2624"));
+        painter.drawRoundedRect(QRectF(0, 0, bar->width(), 28), 14, 14);
+        return false;
+    }
+};
+
+// One line of text, with a button that names what happens; null when cancelled.
+static QString askText(QWidget *parent, const QString &title, const QString &label, const QString &text, const QString &action)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setLabelText(label);
+    dialog.setTextValue(text);
+    dialog.setOkButtonText(action);
+    return dialog.exec() == QDialog::Accepted ? dialog.textValue() : QString();
+}
+
+static bool confirm(QWidget *parent, const QString &title, const QString &text, const QString &action)
+{
+    QMessageBox box(QMessageBox::Question, title, text, QMessageBox::Cancel, parent);
+    auto *yes = box.addButton(action, QMessageBox::AcceptRole);
+    box.setDefaultButton(yes);
+    box.exec();
+    return box.clickedButton() == yes;
+}
+
+static const QString searchHint = "Ctrl+Alt+F searches every file of the folder.";
+
+// Controls that belong together share one capsule.
+QWidget *capsule(std::initializer_list<QWidget *> widgets, int margin = 0)
+{
+    auto *box = new QWidget;
+    box->setObjectName("capsule");
+    box->setAttribute(Qt::WA_StyledBackground);
+    box->setFixedHeight(30);
+    auto *line = new QHBoxLayout(box);
+    line->setContentsMargins(margin, 0, margin, 0);
+    line->setSpacing(0);
+    for (auto *widget : widgets) line->addWidget(widget);
+    return box;
+}
 }
 
 Window::Window() : m_runner(this)
@@ -638,7 +666,6 @@ Window::Window() : m_runner(this)
             m_find->setText(editor->textCursor().selectedText());
         m_replaceToggle->setChecked(replace);
         m_findBar->show();
-        placeFind();
         updateFindCount();
         m_find->setFocus();
         m_find->selectAll();
@@ -726,23 +753,26 @@ Window::Window() : m_runner(this)
     add("Replace", QKeySequence("Ctrl+H"), [showFind] { showFind(true); })->setShortcuts({QKeySequence("Ctrl+H"), QKeySequence("Ctrl+R")});
     add("Find next", QKeySequence("F3"), [find] { find(false); });
     add("Find previous", QKeySequence("Shift+F3"), [find] { find(true); });
-    add("Go to line…", QKeySequence("Ctrl+G"), [this]
-    {
-        auto *editor = currentEditor(); if (!editor) return;
-        bool ok = false;
-        int line = QInputDialog::getInt(this, "Go to line", "Line:", editor->lineNumber(), 1,
-            editor->document()->blockCount(), 1, &ok);
-        if (ok) editor->goToLine(line);
-    });
-    add("Check spelling…", QKeySequence("F9"), [this] { checkSpelling(); });
-    add("Review agent changes…", QKeySequence("Ctrl+Alt+D"), [this] { showHistory(true); });
     add("Find in files…", QKeySequence("Ctrl+Alt+F"), [this]
     {
         if (!currentEditor()) return;
-        QString query = QInputDialog::getText(this, "Find in files", "Search text:", QLineEdit::Normal,
-            currentEditor()->textCursor().selectedText());
+        QString query = askText(this, "Find in files", "Search text:", currentEditor()->textCursor().selectedText(), "Search");
         if (!query.isEmpty()) searchProject(query, false);
     });
+    menu->addSeparator();
+    add("Go to line…", QKeySequence("Ctrl+G"), [this]
+    {
+        auto *editor = currentEditor(); if (!editor) return;
+        QInputDialog dialog(this);
+        dialog.setWindowTitle("Go to line");
+        dialog.setLabelText(QString("Line (1 to %1):").arg(editor->document()->blockCount()));
+        dialog.setInputMode(QInputDialog::IntInput);
+        dialog.setIntRange(1, editor->document()->blockCount());
+        dialog.setIntValue(editor->lineNumber());
+        dialog.setOkButtonText("Go");
+        if (dialog.exec() == QDialog::Accepted) editor->goToLine(dialog.intValue());
+    });
+    add("Go to definition", QKeySequence("F12"), [this] { QString path; int line = 0; if (auto *e = currentEditor(); e && e->definitionAt(path, line) && (path.isEmpty() || openSource(path))) currentEditor()->goToLine(line); else if (currentEditor()) m_status->setText("No definition found"); });
     add("Find references", QKeySequence("Shift+F12"), [this]
     {
         if (currentEditor()) searchProject(currentEditor()->labelAtCursor(), true);
@@ -752,16 +782,21 @@ Window::Window() : m_runner(this)
         if (!currentEditor()) return;
         const QString key = currentEditor()->labelAtCursor();
         if (key.isEmpty()) { m_status->setText("Place the cursor on a label or reference"); return; }
-        QString name = QInputDialog::getText(this, "Rename label", "New label across the document:", QLineEdit::Normal, key);
+        QString name = askText(this, "Rename label", "New label across the document:", key, "Rename");
         if (name.isNull() || name == key) return;
         QString error = renameLabel(key, name);
         if (!error.isEmpty()) m_status->setText(error);
+        else // they name the old label
+        {
+            m_results->clear();
+            m_results->setHeaderLabels({searchHint, ""});
+        }
     });
     m_renameLabel->setShortcutContext(Qt::WidgetShortcut);
-    add("Go to definition", QKeySequence("F12"), [this] { QString path; int line = 0; if (auto *e = currentEditor(); e && e->definitionAt(path, line) && (path.isEmpty() || openSource(path))) currentEditor()->goToLine(line); else if (currentEditor()) m_status->setText("No definition found"); });
     menu->addSeparator();
     add("Toggle comment", QKeySequence("Ctrl+/"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->toggleComment(); });
-    menu->addSeparator();
+    auto *editMenu = menu;
+    menu = editMenu->addMenu("Folding");
     add("Fold", QKeySequence("Ctrl+Shift+["), [this] { if (auto *editor = currentEditor()) editor->foldAtCursor(); });
     add("Unfold", QKeySequence("Ctrl+Shift+]"), [this]
     {
@@ -772,8 +807,20 @@ Window::Window() : m_runner(this)
             if (editor->isFolded(block.blockNumber())) { editor->toggleFold(block.blockNumber()); return; }
     });
     add("Unfold all", QKeySequence("Ctrl+Alt+]"), [this] { if (auto *editor = currentEditor()) editor->unfoldAll(); });
+    menu = editMenu;
+    menu->addSeparator();
+    add("Check spelling…", QKeySequence("F9"), [this] { checkSpelling(); });
+    add("Word count", QKeySequence(), [this] { countWords(); });
+    add("Review agent changes…", QKeySequence("Ctrl+Alt+D"), [this] { showHistory(true); });
     menu = menuBar->addMenu("&Insert");
     add("Cite from Zotero…", QKeySequence("Ctrl+Alt+C"), [this] { citeZotero(); });
+    add("Item", QKeySequence("Ctrl+Shift+I"), insert("\\item "));
+    add("Environment…", QKeySequence("Ctrl+E"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->insertEnvironment(); });
+    add("Close environment", QKeySequence("Alt+Return"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->closeEnvironment(); });
+    add("New line \\\\", QKeySequence("Ctrl+Return"), insert("\\\\\n"));
+    menu->addSeparator();
+    auto *insertMenu = menu;
+    menu = insertMenu->addMenu("Text style");
     add("Bold", QKeySequence("Ctrl+B"), insert("\\textbf{\u2022}"));
     add("Italic", QKeySequence("Ctrl+I"), insert("\\textit{\u2022}"));
     add("Underline", QKeySequence("Ctrl+U"), insert("\\underline{\u2022}"));
@@ -794,8 +841,7 @@ Window::Window() : m_runner(this)
     add("Typewriter", QKeySequence("Ctrl+Shift+T"), insert("\\texttt{\u2022}"));
     add("Small caps", QKeySequence("Ctrl+Shift+C"), insert("\\textsc{\u2022}"));
     add("Sans serif", QKeySequence("Ctrl+Shift+A"), insert("\\textsf{\u2022}"));
-    add("New line \\\\", QKeySequence("Ctrl+Return"), insert("\\\\\n"));
-    menu->addSeparator();
+    menu = insertMenu->addMenu("Math");
     add("Inline math", QKeySequence("Ctrl+Shift+M"), insert("$\u2022$"));
     add("Display math", QKeySequence("Alt+Shift+M"), insert("\\[\n\u2022\n\\]"));
     add("Equation", QKeySequence("Ctrl+Shift+N"), insert("\\begin{equation}\n\u2022\n\\end{equation}"));
@@ -806,13 +852,10 @@ Window::Window() : m_runner(this)
     add("Square root", QKeySequence("Ctrl+Shift+Q"), insert("\\sqrt{\u2022}"));
     add("\\left", QKeySequence("Ctrl+Shift+L"), insert("\\left "));
     add("\\right", QKeySequence("Ctrl+Shift+R"), insert("\\right "));
-    menu->addSeparator();
-    add("Item", QKeySequence("Ctrl+Shift+I"), insert("\\item "));
-    add("Environment…", QKeySequence("Ctrl+E"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->insertEnvironment(); });
-    add("Close environment", QKeySequence("Alt+Return"), [focusedEditor] { if (auto *editor = focusedEditor()) editor->closeEnvironment(); });
     menu = menuBar->addMenu("&Build");
     add("Build / stop", QKeySequence("F5"), [this] { build(); })->setShortcuts({QKeySequence("F5"), QKeySequence("F6")});
-    add("Source → PDF", QKeySequence("F7"), [this] { forwardSync(); });
+    menu->addSeparator();
+    add("Jump to PDF", QKeySequence("F7"), [this] { forwardSync(); });
     add("Jump to source", QKeySequence("Shift+F7"), [this]
     {
         if (m_pdf->path().isEmpty() || m_pdf->pageCount() <= 0)
@@ -824,6 +867,7 @@ Window::Window() : m_runner(this)
         QPointF point;
         if (m_pdf->viewCentre(page, point)) inverseSync(page, point.x(), point.y(), {}, -1);
     });
+    menu->addSeparator();
     add("Next problem", QKeySequence("F8"), [this] { if (!m_problems.isEmpty()) goToProblem((m_problemIndex + 1) % m_problems.size()); });
     add("Previous problem", QKeySequence("Shift+F8"), [this]
     {
@@ -837,27 +881,53 @@ Window::Window() : m_runner(this)
     menu->addSeparator();
     m_buildOnSaveAction = add("Build on save", QKeySequence(), [] {});
     m_buildOnSaveAction->setCheckable(true);
-    m_syncAfterBuildAction = add("Sync PDF after Build", QKeySequence(), [] {});
+    m_syncAfterBuildAction = add("Sync PDF after build", QKeySequence(), [] {});
     m_syncAfterBuildAction->setCheckable(true);
     add("Clean auxiliary files", QKeySequence(), [this] { cleanAuxFiles(); });
-    add("Word count", QKeySequence(), [this] { countWords(); });
     menu = menuBar->addMenu("&View");
+    add("Command palette…", QKeySequence("Ctrl+K"), [this] { showPalette(false); })->setShortcuts({QKeySequence("Ctrl+K"), QKeySequence("Ctrl+Shift+P")});
+    add("Quick open…", QKeySequence("Ctrl+P"), [this] { showPalette(true); });
+    menu->addSeparator();
+    add("Go back", QKeySequence("Alt+Left"), [this] { navigate(false); });
+    add("Go forward", QKeySequence("Alt+Right"), [this] { navigate(true); });
+    add("Next tab", QKeySequence("Ctrl+PgDown"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count()); });
+    add("Previous tab", QKeySequence("Ctrl+PgUp"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count()); });
+    menu->addSeparator();
+    add("Toggle side bar", QKeySequence("Ctrl+Shift+O"), [this] { showSide(m_outlineButton->isChecked() ? m_outline : m_files); });
+    add("Toggle panel", QKeySequence("Ctrl+J"), [this]
+    {
+        showPanel(!m_panel->isVisible());
+        updatePanelActions();
+    });
+    add("Toggle PDF", QKeySequence("Ctrl+\\"), [this] { m_pdfPane->setVisible(!m_pdfPane->isVisible()); });
     add("Git", QKeySequence("Ctrl+Alt+G"), [this]
     {
         if (m_panel->currentWidget() == m_git) m_git->refresh();
         m_panel->setCurrentWidget(m_git);
-        m_panel->show();
-        if (m_panelCollapsed) setPanelCollapsed(false);
+        showPanel();
     });
-    add("Command palette…", QKeySequence("Ctrl+K"), [this] { showPalette(false); })->setShortcuts({QKeySequence("Ctrl+K"), QKeySequence("Ctrl+Shift+P")});
-    add("Quick open…", QKeySequence("Ctrl+P"), [this] { showPalette(true); });
-    add("Go back", QKeySequence("Alt+Left"), [this] { navigate(false); });
-    add("Go forward", QKeySequence("Alt+Right"), [this] { navigate(true); });
-    add("Focus", QKeySequence("Ctrl+Alt+Z"), [this] { toggleZen(); });
     menu->addSeparator();
-    add("Toggle side bar", QKeySequence("Ctrl+Shift+O"), [this] { showSide(m_outlineButton->isChecked() ? m_outline : m_files); });
-    add("Toggle PDF", QKeySequence("Ctrl+\\"), [this] { m_pdfPane->setVisible(!m_pdfPane->isVisible()); });
-    add("Focus PDF / editor", QKeySequence("Ctrl+Alt+P"), [this]
+    add("Focus", QKeySequence("Ctrl+Alt+Z"), [this] { toggleZen(); });
+    m_wrapAction = add("Word wrap", QKeySequence("Alt+Z"), [this](bool on) { setWordWrap(on); });
+    m_wrapAction->setCheckable(true);
+    m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
+    m_selectionBarAction->setCheckable(true);
+    m_selectionBarAction->setChecked(Editor::selectionBarEnabled);
+    // The menus live in the ⋯ button. The classic row is an option; hidden, a lone Alt shows it until used.
+    m_menuBarAction = add("Menu bar", QKeySequence(), [this](bool on) { setMenuBarShown(on); });
+    m_menuBarAction->setCheckable(true);
+    // Choosing an item hides a revealed menu bar again; a keyboard shortcut (Ctrl+S) is not a choice.
+    connect(menuBar, &QMenuBar::triggered, this, [this]
+    {
+        if (!m_menuBarShown && !m_viaShortcut) m_topBar->hide();
+        m_viaShortcut = false;
+    });
+    menu->addSeparator();
+    menu = menu->addMenu("PDF");
+    add("Zoom in PDF", QKeySequence::ZoomIn, [this] { m_pdf->setZoom(m_pdf->zoom() * 1.25); })->setShortcuts({QKeySequence("Ctrl+="), QKeySequence::ZoomIn});
+    add("Zoom out PDF", QKeySequence::ZoomOut, [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
+    add("Fit PDF width", QKeySequence("Ctrl+0"), [this] { m_pdf->fitWidth(); });
+    add("Switch between text and PDF", QKeySequence("Ctrl+Alt+P"), [this]
     {
         if (m_pdfPane->isAncestorOf(QApplication::focusWidget()))
         {
@@ -869,44 +939,7 @@ Window::Window() : m_runner(this)
             m_pdf->setFocus();
         }
     });
-    add("Toggle panel", QKeySequence("Ctrl+J"), [this]
-    {
-        if (m_panel->isVisible())
-        {
-            if (m_panelMaximized) toggleMaximizePanel();
-            m_panel->hide();
-        }
-        else
-        {
-            m_panel->show();
-            if (m_panelCollapsed) setPanelCollapsed(false);
-            updatePanelActions();
-        }
-    });
-    menu->addSeparator();
-    m_wrapAction = add("Word wrap", QKeySequence("Alt+Z"), [this](bool on) { setWordWrap(on); });
-    m_wrapAction->setCheckable(true);
-    m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
-    m_selectionBarAction->setCheckable(true);
-    m_selectionBarAction->setChecked(Editor::selectionBarEnabled);
-    // Like VS Code's menuBarVisibility "toggle": hidden, a lone Alt shows it until used.
-    m_menuBarAction = add("Menu bar", QKeySequence(), [this](bool on) { setMenuBarShown(on); });
-    m_menuBarAction->setCheckable(true);
-    m_menuBarAction->setChecked(true);
-    // Choosing an item hides a revealed menu bar again; a keyboard shortcut (Ctrl+S) is not a choice.
-    connect(menuBar, &QMenuBar::triggered, this, [this]
-    {
-        if (!m_menuBarShown && !m_viaShortcut) m_topBar->hide();
-        m_viaShortcut = false;
-    });
-    menu->addSeparator();
-    add("Zoom in PDF", QKeySequence::ZoomIn, [this] { m_pdf->setZoom(m_pdf->zoom() * 1.25); })->setShortcuts({QKeySequence("Ctrl+="), QKeySequence::ZoomIn});
-    add("Zoom out PDF", QKeySequence::ZoomOut, [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
-    add("Fit PDF width", QKeySequence("Ctrl+0"), [this] { m_pdf->fitWidth(); });
     add("Present PDF", QKeySequence("Shift+F5"), [this] { present(); }); // PowerPoint's "from current slide"
-    menu->addSeparator();
-    add("Next tab", QKeySequence("Ctrl+PgDown"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count()); });
-    add("Previous tab", QKeySequence("Ctrl+PgUp"), [this] { m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count()); });
     m_live = new LiveSession(this);
     auto *liveMenu = menu = menuBar->addMenu("&Share");
     auto *host = add("Share current document…", {}, [this]
@@ -915,7 +948,7 @@ Window::Window() : m_runner(this)
         if (code.isEmpty()) { keepStatus("Cannot start sharing · Limit 512 Ki characters"); return; }
         QMessageBox invite(QMessageBox::Information, "Share one document",
             "Anyone with this code and local access can read and edit this tab. Invite only someone you trust.\n\n"
-            + code + "\n\nFor another computer, forward port " + code.section(':', 0, 0)
+            + QString(code).insert(code.size() / 2, "\n") + "\n\nFor another computer, forward port " + code.section(':', 0, 0)
             + " over SSH. Closing this dialog leaves sharing active.", QMessageBox::Close, this);
         invite.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         auto *copy = invite.addButton("Copy invite", QMessageBox::ActionRole);
@@ -924,8 +957,12 @@ Window::Window() : m_runner(this)
     });
     auto *join = add("Join session…", {}, [this]
     {
-        QString code = QInputDialog::getText(this, "Join session", "One-time code from a trusted host (local or SSH tunnel):");
-        if (!code.isEmpty() && !m_live->join(code)) keepStatus("Invalid invitation code");
+        QString code, label = "One-time code from a trusted host (local or SSH tunnel):";
+        do
+        {
+            code = askText(this, "Join session", label, code, "Join").simplified().remove(' '); // copied by hand, it comes in two lines
+            label = "This code is not valid. Copy it again from the host:";
+        } while (!code.isEmpty() && !m_live->join(code));
     });
     auto *stop = add("Stop sharing", {}, [this] { m_live->stop(); });
     stop->setEnabled(false);
@@ -953,90 +990,89 @@ Window::Window() : m_runner(this)
         QMessageBox::about(this, "About FoliTeX", QString("FoliTeX %1\n\nA LaTeX and Typst editor with a built-in PDF viewer.\nBuilds use latexmk or typst.").arg(QApplication::applicationVersion()));
     });
     auto *sideToggle = new QToolButton;
-    setGlyph(sideToggle, "M2.5 3.5h11v9h-11zM6 3.5v9");
+    setGlyph(sideToggle, "sidebar_left", 18);
     sideToggle->setToolTip("Toggle side bar · Ctrl+Shift+O");
     sideToggle->setAccessibleName("Toggle side bar");
     connect(sideToggle, &QToolButton::clicked, this, [this] { showSide(m_outlineButton->isChecked() ? m_outline : m_files); });
-    bar->addWidget(sideToggle);
     bar->addWidget(menuBar);
     bar->addStretch();
+    m_topBar->hide();
     auto *focusButton = new QToolButton;
+    setGlyph(focusButton, "arrow_up_left_arrow_down_right", 15);
     focusButton->setObjectName("focusButton");
-    focusButton->setText("Focus");
-    focusButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>)", "#BEC9C6", 14)));
-    focusButton->setIconSize(QSize(14, 14));
-    focusButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    focusButton->setAccessibleName("Focus");
     focusButton->setToolTip("Focus · Ctrl+Alt+Z");
     connect(focusButton, &QToolButton::clicked, this, [this] { toggleZen(); });
-    bar->addWidget(focusButton);
-    // Each control sits with what it acts on: Build with the editor tabs, zoom and pages with the PDF.
-    // VS Code-style editor action: outlined run triangle, a stop square while building.
-    m_runIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M4.5 2.8v10.4L12.8 8z"/></svg>)", "#003733", 16));
-    m_stopIcon = QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/></svg>)", "#003733", 16));
+    // Each control sits with what it acts on: Build with the editor, zoom and pages with the PDF.
+    m_runIcon = QIcon(iconPixmap("play_fill", "#003733"));
+    m_stopIcon = QIcon(iconPixmap("stop_fill", "#003733"));
     m_build = new QPushButton;
     m_build->setObjectName("editorAction");
     m_build->setIcon(m_runIcon);
-    m_build->setIconSize(QSize(16, 16));
-    m_build->setText("Build");
+    m_build->setIconSize(QSize(15, 15));
+    m_build->setFixedSize(30, 30);
     m_build->setToolTip("Build · F5");
-    m_build->setMinimumWidth(m_build->sizeHint().width()); // "Stop" is narrower; the engine box beside it must not shift
+    m_build->setAccessibleName("Build");
     connect(m_build, &QPushButton::clicked, this, &Window::build);
     m_pdf = new PdfView;
-    m_status = new QLabel;
-    // VS Code's problem counters: visible from start (muted until the first build), click to open Problems.
-    auto counter = [this]
+    m_status = new ElidedLabel(Qt::ElideRight);
+    m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    // Problem counters: shown once there is something to count, click to open Problems.
+    auto counter = [this](const QString &icon, const QString &color, const QString &name, const QString &tip)
     {
         auto *button = new QToolButton;
         button->setObjectName("problemCount");
-        button->setIconSize(QSize(14, 14));
+        setGlyph(button, icon, 14, color);
         button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        button->setText("0");
+        button->setAccessibleName(name);
+        button->setToolTip(tip);
+        button->hide();
         connect(button, &QToolButton::clicked, this, [this]
         {
             m_panel->setCurrentWidget(m_problemsView);
-            m_panel->show();
-            if (m_panelCollapsed) setPanelCollapsed(false);
+            showPanel();
         });
         return button;
     };
-    m_errorCount = counter();
-    m_warningCount = counter();
-    bar->insertWidget(bar->count() - 1, m_errorCount); // build state sits in the top bar, left of Focus
-    bar->insertWidget(bar->count() - 1, m_warningCount);
-    styleProblemCounters(m_errorCount, m_warningCount, false);
-    statusBar()->addWidget(m_status, 1);
+    m_errorCount = counter("xmark_circle_fill", "#FFB4AB", "Errors", "Errors · F8");
+    m_warningCount = counter("exclamationmark_triangle_fill", "#CCA700", "Warnings", "Warnings");
     m_position = new QLabel;
     m_position->setToolTip("Cursor position · line ending");
-    statusBar()->addPermanentWidget(m_position);
     m_engine = new QComboBox;
     m_engine->addItems({"pdfLaTeX", "LuaLaTeX", "XeLaTeX"});
     m_engine->setToolTip("TeX engine");
     m_page = new QSpinBox;
     m_page->setRange(1, 1);
-    m_page->setFixedWidth(16);
+    m_page->setFixedWidth(26);
+    m_page->setAccessibleName("PDF page");
     m_page->setAlignment(Qt::AlignRight);
-    m_page->setToolTip("PDF page");
+    m_page->setToolTip("Page · type a number to go there");
     connect(m_page, qOverload<int>(&QSpinBox::valueChanged), this, [this](int page) { m_pdf->goToPage(page); });
     m_pageCount = new QLabel("/ 0");
     auto *pdfBar = m_pdfBar = new QWidget;
     pdfBar->setObjectName("pdfBar");
-    pdfBar->setFixedHeight(35);
+    pdfBar->setFixedHeight(52);
     auto *pdfBarLayout = new QHBoxLayout(pdfBar);
-    pdfBarLayout->setContentsMargins(12, 0, 8, 0);
+    pdfBarLayout->setContentsMargins(4, 0, 10, 0); // the page box is wider than its number
     pdfBarLayout->setSpacing(2);
     pdfBarLayout->addWidget(m_page);
     pdfBarLayout->addWidget(m_pageCount);
+    m_pdfName = new ElidedLabel; // whose pages these are: a PDF stays while other files are open
+    m_pdfName->setObjectName("pdfName");
+    m_pdfName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    pdfBarLayout->addSpacing(8);
+    pdfBarLayout->addWidget(m_pdfName, 1);
     pdfBarLayout->addStretch();
-    auto pdfButton = [&](const QString &text, const QString &tip, auto handler)
+    auto pdfButton = [&](const QString &icon, const QString &tip, auto handler)
     {
         auto *button = new QToolButton;
-        button->setText(text);
+        setGlyph(button, icon, 18);
         button->setAccessibleName(tip.section(" · ", 0, 0));
         button->setToolTip(tip);
         connect(button, &QToolButton::clicked, this, handler);
-        pdfBarLayout->addWidget(button);
+        return button;
     };
-    pdfButton("−", "Zoom out · Ctrl+-", [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
+    auto *zoomOut = pdfButton("minus", "Zoom out · Ctrl+-", [this] { m_pdf->setZoom(m_pdf->zoom() / 1.25); });
     // 100% is actual size at 96 dpi: a PDF point is 96/72 logical pixels, so percent = scale * 75.
     // Typing a percentage zooms to it; "–" until a document has a scale.
     m_zoomBox = new QSpinBox;
@@ -1046,7 +1082,7 @@ Window::Window() : m_runner(this)
     m_zoomBox->setKeyboardTracking(false);
     m_zoomBox->setFixedWidth(52);
     m_zoomBox->setAlignment(Qt::AlignCenter);
-    m_zoomBox->setToolTip("Zoom (100% = actual size)");
+    m_zoomBox->setToolTip("Zoom · type a value (100% = actual size)");
     connect(m_pdf, &PdfView::scaleChanged, m_zoomBox, [this](double scale)
     {
         m_pdfScale = scale;
@@ -1057,48 +1093,56 @@ Window::Window() : m_runner(this)
     {
         if (m_pdfScale > 0 && m_zoomBox->value() >= 10) m_pdf->setZoom(m_pdf->zoom() * m_zoomBox->value() / (m_pdfScale * 75));
     });
-    pdfBarLayout->addWidget(m_zoomBox);
-    pdfButton("+", "Zoom in · Ctrl+=", [this] { m_pdf->setZoom(m_pdf->zoom() * 1.25); });
-    pdfButton("Fit width", "Fit PDF width · Ctrl+0", [this] { m_pdf->fitWidth(); });
+    auto *zoomIn = pdfButton("plus", "Zoom in · Ctrl+=", [this] { m_pdf->setZoom(m_pdf->zoom() * 1.25); });
+    m_fitButton = pdfButton("arrow_left_right", "Fit PDF width · Ctrl+0", [this] { m_pdf->fitWidth(); });
     m_darkButton = new QToolButton;
-    m_darkButton->setText("Dark");
+    setGlyph(m_darkButton, "circle_lefthalf_fill", 18);
     m_darkButton->setCheckable(true);
+    m_darkButton->setAccessibleName("Dark PDF pages");
     m_darkButton->setToolTip("Dark PDF pages (images are inverted too)");
-    m_darkButton->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>)", "#BEC9C6", 14)));
-    m_darkButton->setIconSize(QSize(14, 14));
-    m_darkButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); // a toggle, drawn like the other state buttons (Focus, Build)
     connect(m_darkButton, &QToolButton::toggled, this, [this](bool on) { m_pdf->setDarkPages(on); });
-    pdfBarLayout->addWidget(m_darkButton);
+    m_zoomPill = capsule({zoomOut, m_zoomBox, zoomIn});
+    pdfBarLayout->addWidget(m_zoomPill);
+    pdfBarLayout->addSpacing(6);
+    m_viewPill = capsule({m_fitButton, m_darkButton, pdfButton("play_rectangle", "Present PDF · Shift+F5", [this] { present(); })});
+    pdfBarLayout->addWidget(m_viewPill);
     setPdfLoaded(false);
     m_pdfFindBar = new QWidget;
     m_pdfFindBar->setObjectName("pdfFindBar");
     auto *pdfFindLayout = new QHBoxLayout(m_pdfFindBar);
-    pdfFindLayout->setContentsMargins(8, 4, 8, 4);
-    pdfFindLayout->setSpacing(4);
+    pdfFindLayout->setContentsMargins(14, 2, 10, 8);
+    pdfFindLayout->setSpacing(2);
     auto *pdfFindClose = new QToolButton;
-    setGlyph(pdfFindClose, "M4.5 4.5l7 7m0-7l-7 7");
+    setGlyph(pdfFindClose, "xmark");
     pdfFindClose->setToolTip("Close · Escape");
     pdfFindClose->setAccessibleName("Close");
     m_pdfFind = new QLineEdit;
+    m_pdfFind->setAccessibleName("Find in PDF");
     m_pdfFind->setPlaceholderText("Find in PDF");
     m_pdfFind->setToolTip("Enter: next match · Shift+Enter: previous");
     auto *pdfPrevious = new QToolButton;
-    setGlyph(pdfPrevious, "M8 12.5v-9M4.5 7L8 3.5 11.5 7");
+    setGlyph(pdfPrevious, "chevron_up");
     pdfPrevious->setToolTip("Previous match · Shift+Enter");
     pdfPrevious->setAccessibleName("Previous match");
     auto *pdfNext = new QToolButton;
-    setGlyph(pdfNext, "M8 3.5v9M4.5 9L8 12.5 11.5 9");
+    setGlyph(pdfNext, "chevron_down");
     pdfNext->setToolTip("Next match · Enter");
     pdfNext->setAccessibleName("Next match");
-    m_pdfCase = new QCheckBox("Case sensitive");
-    m_pdfWord = new QCheckBox("Whole words");
+    m_pdfCase = new QToolButton;
+    m_pdfCase->setText("Aa");
+    m_pdfCase->setToolTip("Match case");
+    m_pdfWord = new QToolButton;
+    m_pdfWord->setText("ab");
+    m_pdfWord->setToolTip("Match whole word");
+    { QFont underlined = m_pdfWord->font(); underlined.setUnderline(true); m_pdfWord->setFont(underlined); }
+    for (auto *button : {m_pdfCase, m_pdfWord}) { button->setCheckable(true); button->setAccessibleName(button->toolTip()); }
     m_pdfMatches = new QLabel;
     auto pdfFind = [this](bool backwards) { findInPdf(backwards); };
     connect(m_pdfFind, &QLineEdit::returnPressed, this, [pdfFind] { pdfFind(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier); });
     connect(pdfPrevious, &QToolButton::clicked, this, [pdfFind] { pdfFind(true); });
     connect(pdfNext, &QToolButton::clicked, this, [pdfFind] { pdfFind(false); });
-    connect(m_pdfCase, &QCheckBox::toggled, this, [pdfFind] { pdfFind(false); });
-    connect(m_pdfWord, &QCheckBox::toggled, this, [pdfFind] { pdfFind(false); });
+    connect(m_pdfCase, &QToolButton::toggled, this, [pdfFind] { pdfFind(false); });
+    connect(m_pdfWord, &QToolButton::toggled, this, [pdfFind] { pdfFind(false); });
     connect(pdfFindClose, &QToolButton::clicked, this, [this]
     {
         m_pdfFindBar->hide();
@@ -1112,13 +1156,8 @@ Window::Window() : m_runner(this)
     auto *pdfEscape = new QShortcut(QKeySequence(Qt::Key_Escape), m_pdfFindBar);
     pdfEscape->setContext(Qt::WidgetWithChildrenShortcut);
     connect(pdfEscape, &QShortcut::activated, pdfFindClose, &QToolButton::click);
-    pdfFindLayout->addWidget(pdfFindClose);
     pdfFindLayout->addWidget(m_pdfFind, 1);
-    pdfFindLayout->addWidget(pdfPrevious);
-    pdfFindLayout->addWidget(pdfNext);
-    pdfFindLayout->addWidget(m_pdfCase);
-    pdfFindLayout->addWidget(m_pdfWord);
-    pdfFindLayout->addWidget(m_pdfMatches);
+    for (QWidget *widget : std::initializer_list<QWidget *>{m_pdfCase, m_pdfWord, m_pdfMatches, pdfPrevious, pdfNext, pdfFindClose}) pdfFindLayout->addWidget(widget);
     m_pdfFindBar->hide();
     m_pdfPane = new QWidget;
     auto *pdfLayout = new QVBoxLayout(m_pdfPane);
@@ -1127,14 +1166,61 @@ Window::Window() : m_runner(this)
     pdfLayout->addWidget(pdfBar);
     pdfLayout->addWidget(m_pdfFindBar);
     pdfLayout->addWidget(m_pdf);
-    statusBar()->setSizeGripEnabled(false);
     layout->addWidget(m_topBar);
     m_tabs = new QTabWidget;
     m_tabs->setObjectName("editorTabs");
     m_tabs->setAttribute(Qt::WA_StyledBackground); // otherwise the corner beside the tabs shows the window gap colour
     m_tabs->setDocumentMode(true);
     m_tabs->tabBar()->setDrawBase(false);
-    m_tabs->setIconSize(QSize(16, 16));
+    m_tabs->setTabBarAutoHide(true); // the header names a single document
+    m_tabs->tabBar()->setExpanding(true);
+    m_tabs->tabBar()->installEventFilter(new TabTrack(this));
+    m_tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tabs->tabBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint &position)
+    {
+        const int index = m_tabs->tabBar()->tabAt(position);
+        if (index < 0) return;
+        QPointer<QWidget> tab = m_tabs->widget(index);
+        const QString path = tab->property("path").toString();
+        QMenu menu(this);
+        menu.addAction("Close", this, [this, tab] { closeTab(m_tabs->indexOf(tab)); });
+        menu.addAction("Close others", this, [this, tab]
+        {
+            for (int i = m_tabs->count() - 1; i >= 0; --i) if (m_tabs->widget(i) != tab) closeTab(i);
+        })->setEnabled(m_tabs->count() > 1);
+        menu.addSeparator();
+        menu.addAction("Reveal in file manager", this, [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath())); })->setEnabled(!path.isEmpty());
+        menu.addAction("Copy path", this, [path] { QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path)); })->setEnabled(!path.isEmpty());
+        menu.exec(m_tabs->tabBar()->mapToGlobal(position));
+    });
+    // Both corners inset the bar itself, so scrolled tabs end with the track. The right one lists the files once they overflow.
+    auto *gap = new QWidget;
+    (new QHBoxLayout(gap))->setContentsMargins(10, 1, 0, 0);
+    m_tabs->setCornerWidget(gap, Qt::TopLeftCorner);
+    auto *corner = new QWidget;
+    auto *cornerLine = new QHBoxLayout(corner);
+    cornerLine->setContentsMargins(4, 2, 6, 8);
+    m_tabList = new QToolButton;
+    m_tabList->setObjectName("tabList");
+    setGlyph(m_tabList, "chevron_down", 14);
+    m_tabList->setToolTip("All open files");
+    m_tabList->setAccessibleName("All open files");
+    m_tabList->setPopupMode(QToolButton::InstantPopup);
+    m_tabList->setMenu(new QMenu(m_tabList));
+    m_tabList->hide();
+    connect(m_tabList->menu(), &QMenu::aboutToShow, this, [this]
+    {
+        m_tabList->menu()->clear();
+        for (int i = 0; i < m_tabs->count(); ++i)
+        {
+            const bool modified = qobject_cast<Editor *>(m_tabs->widget(i))->document()->isModified();
+            auto *action = m_tabList->menu()->addAction(m_tabs->tabText(i) + (modified ? " — Edited" : ""), this, [this, i] { m_tabs->setCurrentIndex(i); });
+            action->setCheckable(true);
+            action->setChecked(i == m_tabs->currentIndex());
+        }
+    });
+    cornerLine->addWidget(m_tabList);
+    m_tabs->setCornerWidget(corner, Qt::TopRightCorner);
     // Crowded tabs keep their full names and scroll sideways, like VS Code. Qt's scroll arrows
     // get zero width in the style sheet; the wheel drives them instead (see eventFilter).
     m_tabs->setUsesScrollButtons(true);
@@ -1143,11 +1229,13 @@ Window::Window() : m_runner(this)
     m_tabs->tabBar()->installEventFilter(this);
     m_tabs->setMovable(true);
     // VS Code-style find widget floating over the top-right corner of the editor.
-    m_findBar = new QWidget(m_tabs);
+    // A row of its own above the text, which it moves down instead of covering.
+    m_findBar = new QWidget;
     m_findBar->setObjectName("findWidget");
     m_findBar->setAttribute(Qt::WA_StyledBackground);
     auto *findLayout = new QGridLayout(m_findBar);
-    findLayout->setContentsMargins(4, 4, 6, 4);
+    findLayout->setContentsMargins(10, 2, 10, 8);
+    findLayout->setColumnStretch(1, 1);
     findLayout->setHorizontalSpacing(4);
     findLayout->setVerticalSpacing(4);
     auto toolButton = [](const QString &text, const QString &tip, bool checkable = false)
@@ -1160,9 +1248,10 @@ Window::Window() : m_runner(this)
         return button;
     };
     m_replaceToggle = toolButton("", "Toggle replace · Ctrl+H", true);
-    setGlyph(m_replaceToggle, "M6 4l4 4-4 4");
+    setGlyph(m_replaceToggle, "chevron_right");
     m_replaceToggle->setObjectName("replaceToggle");
     m_find = new QLineEdit;
+    m_find->setAccessibleName("Find");
     m_find->setPlaceholderText("Find");
     m_find->setMinimumWidth(120);
     m_findCase = toolButton("Aa", "Match case", true);
@@ -1171,12 +1260,13 @@ Window::Window() : m_runner(this)
     m_findCount = new QLabel;
     m_findCount->setMinimumWidth(70);
     auto *previous = toolButton("", "Previous match · Shift+F3");
-    setGlyph(previous, "M8 12.5v-9M4.5 7L8 3.5 11.5 7");
+    setGlyph(previous, "chevron_up");
     auto *next = toolButton("", "Next match · F3 or Enter");
-    setGlyph(next, "M8 3.5v9M4.5 9L8 12.5 11.5 9");
+    setGlyph(next, "chevron_down");
     auto *close = toolButton("", "Close · Escape");
-    setGlyph(close, "M4.5 4.5l7 7m0-7l-7 7");
+    setGlyph(close, "xmark");
     m_replace = new QLineEdit;
+    m_replace->setAccessibleName("Replace with");
     m_replace->setPlaceholderText("Replace");
     auto *replaceOne = toolButton("Replace", "Replace · Enter");
     auto *replaceAll = toolButton("Replace all", "Replace all");
@@ -1215,10 +1305,9 @@ Window::Window() : m_runner(this)
     connect(next, &QToolButton::clicked, this, [this] { findInEditor(false); });
     connect(m_replaceToggle, &QToolButton::toggled, this, [this](bool on)
     {
-        setGlyph(m_replaceToggle, on ? "M4 6l4 4 4-4" : "M6 4l4 4-4 4");
+        setGlyph(m_replaceToggle, on ? "chevron_down" : "chevron_right");
         m_replace->setVisible(on);
         m_replaceRow->setVisible(on);
-        placeFind();
     });
     connect(replaceOne, &QToolButton::clicked, this, [this]
     {
@@ -1242,43 +1331,68 @@ Window::Window() : m_runner(this)
     m_replaceToggle->setChecked(false);
     m_findBar->hide();
     m_tabs->installEventFilter(this);
-    auto *buildCorner = new QWidget;
-    buildCorner->setObjectName("buildCorner");
-    auto *cornerLayout = new QHBoxLayout(buildCorner);
-    // QTabWidget bottom-aligns corner widgets; the bottom margin centers the 24 px controls on the 35 px tabs.
-    cornerLayout->setContentsMargins(0, 0, 8, 6);
-    cornerLayout->setSpacing(6);
-    cornerLayout->addWidget(m_engine);
+    m_pdfBar->installEventFilter(this);
     m_typstLabel = new QLabel("Typst");
     m_typstLabel->hide();
-    cornerLayout->addWidget(m_typstLabel);
-    cornerLayout->addWidget(m_build);
-    m_tabs->setCornerWidget(buildCorner, Qt::TopRightCorner);
-    auto *navCorner = new QWidget;
-    auto *navLayout = new QHBoxLayout(navCorner);
-    navLayout->setContentsMargins(4, 0, 0, 6);
-    navLayout->setSpacing(0);
-    auto navButton = [&](const char *svg, const QString &tip, bool forward)
+    // Each column carries its part of one toolbar, so the side bar and the PDF run the full window height.
+    m_header = new QWidget;
+    m_header->setObjectName("editorHeader");
+    m_header->setAttribute(Qt::WA_StyledBackground);
+    m_header->setFixedHeight(52);
+    auto *headerLine = new QHBoxLayout(m_header);
+    headerLine->setContentsMargins(10, 0, 10, 0);
+    headerLine->setSpacing(4);
+    auto navButton = [&](const QString &name, const QString &tip, bool forward)
     {
         auto *button = new QToolButton;
         button->setObjectName("navButton");
         button->setAccessibleName(tip.section(" · ", 0, 0));
-        QIcon icon(svgPixmap(svg, "#BEC9C6", 16));
-        icon.addPixmap(svgPixmap(svg, "#5D6462", 16), QIcon::Disabled); // Qt's own greying barely dims it
+        QIcon icon(iconPixmap(name));
+        icon.addPixmap(iconPixmap(name, "#5D6462"), QIcon::Disabled); // Qt's own greying barely dims it
         button->setIcon(icon);
         button->setIconSize(QSize(16, 16));
         button->setToolTip(tip);
         button->setEnabled(false);
+        button->hide(); // until there is a place to go back to
         connect(button, &QToolButton::clicked, this, [this, forward] { navigate(forward); });
-        navLayout->addWidget(button);
         return button;
     };
-    m_backButton = navButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>)", "Go back · Alt+Left", false);
-    m_forwardButton = navButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>)", "Go forward · Alt+Right", true);
-    m_tabs->setCornerWidget(navCorner, Qt::TopLeftCorner);
+    m_backButton = navButton("chevron_left", "Go back · Alt+Left", false);
+    m_forwardButton = navButton("chevron_right", "Go forward · Alt+Right", true);
+    m_title = new ElidedLabel;
+    m_title->setObjectName("documentTitle");
+    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *menuButton = new QToolButton;
+    setGlyph(menuButton, "ellipsis", 18);
+    menuButton->setObjectName("menuButton");
+    menuButton->setToolTip("Menu");
+    menuButton->setAccessibleName("Menu");
+    menuButton->setPopupMode(QToolButton::InstantPopup);
+    auto *allMenus = new QMenu(menuButton);
+    allMenus->addActions(menuBar->actions());
+    menuButton->setMenu(allMenus);
+    for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
+    headerLine->addSpacing(4);
+    headerLine->addWidget(m_title, 1);
+    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}, 4), m_build, menuButton}) headerLine->addWidget(widget);
+    m_footer = new QWidget;
+    m_footer->setObjectName("editorFooter");
+    m_footer->setAttribute(Qt::WA_StyledBackground);
+    m_footer->setFixedHeight(30);
+    auto *footerLine = new QHBoxLayout(m_footer);
+    footerLine->setContentsMargins(12, 0, 8, 2);
+    footerLine->setSpacing(6);
+    auto *panelToggle = new QToolButton;
+    setGlyph(panelToggle, "square_split_1x2", 15);
+    panelToggle->setObjectName("panelToggle");
+    panelToggle->setToolTip("Toggle panel · Ctrl+J");
+    panelToggle->setAccessibleName("Toggle panel");
+    connect(panelToggle, &QToolButton::clicked, this, [this] { showPanel(!m_panel->isVisible()); });
+    footerLine->addWidget(m_status, 1);
+    for (QWidget *widget : std::initializer_list<QWidget *>{m_errorCount, m_warningCount, m_position, focusButton, panelToggle}) footerLine->addWidget(widget);
     m_palette = new Palette(this);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] { if (currentEditor()) setTabTitle(currentEditor()); m_outlineTimer.start(); updateTabButtons(); updatePosition(); noteLocation(); updateWelcome(); syncPdfToTab(currentEditor()); });
-    m_outline = new QTreeWidget;
+    m_outline = new RowTree<QTreeWidget>;
     m_outline->setHeaderHidden(true);
     m_outline->setIndentation(16);
     m_outline->setFrameShape(QFrame::NoFrame);
@@ -1300,7 +1414,8 @@ Window::Window() : m_runner(this)
         entryRenamed(QDir(directory).filePath(from), QDir(directory).filePath(to));
     });
     m_fileModel->setNameFilterDisables(false);
-    m_files = new QTreeView;
+    m_files = new RowTree<QTreeView>;
+    m_files->setIconSize(QSize(17, 17));
     m_files->setModel(m_fileModel);
     m_files->setHeaderHidden(true);
     for (int column = 1; column < m_fileModel->columnCount(); ++column) m_files->hideColumn(column);
@@ -1329,6 +1444,15 @@ Window::Window() : m_runner(this)
                     int dot = int(line->text().lastIndexOf('.'));
                     line->setSelection(0, dot > 0 ? dot : int(line->text().size()));
                 });
+        }
+        // The extension stays when only the name is replaced, so one typed as well would come twice.
+        void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override
+        {
+            auto *line = qobject_cast<QLineEdit *>(editor);
+            const QString old = index.data(Qt::EditRole).toString(), suffix = "." + QFileInfo(old).suffix();
+            if (line && suffix.size() > 1 && line->text().endsWith(suffix + suffix) && !old.endsWith(suffix + suffix))
+                line->setText(line->text().chopped(suffix.size()));
+            QStyledItemDelegate::setModelData(editor, model, index);
         }
     };
     auto *delegate = new RenameDelegate(m_files);
@@ -1367,7 +1491,7 @@ Window::Window() : m_runner(this)
     noFolderLayout->addStretch();
     m_sideStack = new QStackedWidget;
     m_sideStack->addWidget(m_noFolder);
-    // VS Code's root folder row: bold name with a chevron that collapses the tree.
+    // The folder's name heads its files; a click folds the list away.
     auto *filesPage = new QWidget;
     auto *filesLayout = new QVBoxLayout(filesPage);
     filesLayout->setContentsMargins(0, 0, 0, 0);
@@ -1377,17 +1501,24 @@ Window::Window() : m_runner(this)
     m_rootButton->setCheckable(true);
     m_rootButton->setChecked(true);
     m_rootButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_rootButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    QIcon chevrons(":/chevron-right.svg");
-    chevrons.addFile(":/chevron-down.svg", {}, QIcon::Normal, QIcon::On);
-    m_rootButton->setIcon(chevrons);
-    m_rootButton->setIconSize(QSize(16, 16));
+    m_rootButton->setIconSize(QSize(10, 10));
+    m_rootButton->setIcon(QIcon(iconPixmap("chevron_down", "#899391")));
     connect(m_rootButton, &QToolButton::toggled, m_files, &QWidget::setVisible);
-    // VS Code's explorer title actions: new file, new folder, collapse all.
+    connect(m_rootButton, &QToolButton::toggled, this, [this](bool open) { m_rootButton->setIcon(QIcon(iconPixmap(open ? "chevron_down" : "chevron_right", "#899391"))); });
     auto *rootRow = new QHBoxLayout;
-    rootRow->setContentsMargins(0, 0, 6, 0);
+    rootRow->setContentsMargins(10, 2, 10, 2);
     rootRow->setSpacing(0);
-    rootRow->addWidget(m_rootButton, 1);
+    auto *addButton = new QToolButton;
+    setGlyph(addButton, "plus");
+    addButton->setObjectName("explorerAdd");
+    addButton->setToolTip("New file or folder");
+    addButton->setAccessibleName("New file or folder");
+    addButton->setPopupMode(QToolButton::InstantPopup);
+    auto *addMenu = new QMenu(addButton);
+    addButton->setMenu(addMenu);
+    rootRow->addWidget(m_rootButton);
+    rootRow->addStretch();
+    rootRow->addWidget(addButton);
     auto target = [this]
     {
         // The selected folder, or the selected file's folder, else the workspace.
@@ -1395,40 +1526,25 @@ Window::Window() : m_runner(this)
         if (!index.isValid()) return m_workspace;
         return m_fileModel->isDir(index) ? m_fileModel->filePath(index) : QFileInfo(m_fileModel->filePath(index)).absolutePath();
     };
-    auto rootAction = [&](const char *svg, const QString &tip, auto handler)
+    addMenu->addAction("New file…", this, [this, target] { newEntry(target(), false); });
+    addMenu->addAction("New folder…", this, [this, target] { newEntry(target(), true); });
+    addMenu->addSeparator();
+    m_collapseFolders = addMenu->addAction("Collapse folders", this, [this]
     {
-        auto *button = new QToolButton;
-        button->setObjectName("explorerAction");
-        button->setIcon(QIcon(svgPixmap(svg, "#BEC9C6", 16)));
-        button->setIconSize(QSize(16, 16));
-        button->setToolTip(tip);
-        button->setAccessibleName(tip.section(" · ", 0, 0));
-        button->setAutoRaise(true);
-        connect(button, &QToolButton::clicked, this, handler);
-        rootRow->addWidget(button);
-        return button;
-    };
-    rootAction(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><path d="M9.5 1.5h-6v13h5"/><path d="M9.5 1.5l3 3v4"/><path d="M9.5 1.5v3h3"/><path d="M12.5 10.5v5M10 13h5"/></svg>)",
-        "New file…", [this, target] { newEntry(target(), false); });
-    rootAction(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><path d="M8.5 13.5h-7v-11h4.5l1.5 1.5h7v4"/><path d="M12.5 9.5v5M10 12h5"/></svg>)",
-        "New folder…", [this, target] { newEntry(target(), true); });
-    m_collapseButton = rootAction(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/><path d="M6 8h4"/><path d="M5.5 1.5h9v9"/></svg>)",
-        "Collapse Folders", [this]
-        {
-            m_files->collapseAll();
-            m_expandedFolders.clear();
-            m_collapseButton->setEnabled(false);
-        });
-    m_collapseButton->setEnabled(false);
+        m_files->collapseAll();
+        m_expandedFolders.clear();
+        m_collapseFolders->setEnabled(false);
+    });
+    m_collapseFolders->setEnabled(false);
     connect(m_files, &QTreeView::expanded, this, [this](const QModelIndex &index)
     {
         m_expandedFolders.insert(m_fileModel->filePath(index));
-        m_collapseButton->setEnabled(true);
+        m_collapseFolders->setEnabled(true);
     });
     connect(m_files, &QTreeView::collapsed, this, [this](const QModelIndex &index)
     {
         m_expandedFolders.remove(m_fileModel->filePath(index));
-        m_collapseButton->setEnabled(!m_expandedFolders.isEmpty());
+        m_collapseFolders->setEnabled(!m_expandedFolders.isEmpty());
     });
     filesLayout->addLayout(rootRow);
     filesLayout->addWidget(m_files, 1);
@@ -1439,7 +1555,7 @@ Window::Window() : m_runner(this)
     auto *sideHeader = new QWidget;
     sideHeader->setObjectName("sideHeader");
     auto *headerLayout = new QHBoxLayout(sideHeader);
-    headerLayout->setContentsMargins(10, 6, 10, 6);
+    headerLayout->setContentsMargins(10, 0, 10, 0);
     auto *segments = new QWidget;
     segments->setObjectName("segments");
     segments->setAttribute(Qt::WA_StyledBackground);
@@ -1485,8 +1601,8 @@ Window::Window() : m_runner(this)
     m_log = new QPlainTextEdit;
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(1500);
-    m_log->setFont(QFont("monospace", 10));
-    m_problemsView = new QTreeWidget;
+    m_log->setFont(monoFont());
+    m_problemsView = new RowTree<QTreeWidget>;
     m_problemsView->setObjectName("problems");
     m_problemsView->setColumnCount(2);
     m_problemsView->setHeaderHidden(true);
@@ -1561,10 +1677,16 @@ Window::Window() : m_runner(this)
                 checkpoint(file.path, text.replace("\r\n", "\n").replace('\r', '\n'), "Agent");
         }
     });
-    m_results = new QTreeWidget;
+    m_results = new RowTree<QTreeWidget>;
     m_results->setRootIsDecorated(false);
     m_results->setUniformRowHeights(true);
     m_results->setAccessibleName("Search results");
+    m_results->setHeaderLabels({searchHint, ""});
+    m_results->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_results->header()->setSectionsClickable(false);
+    m_results->header()->setStretchLastSection(false);
+    m_results->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_results->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_panel->addTab(m_results, "Search");
     m_git = new GitPanel([this]
     {
@@ -1587,10 +1709,10 @@ Window::Window() : m_runner(this)
     };
     connect(m_results, &QTreeWidget::itemClicked, this, jumpToResult);
     connect(m_results, &QTreeWidget::itemActivated, this, jumpToResult);
-    // VS Code's panel header: filter, collapse all, maximize and close on the right of the tabs.
+    // Filter, collapse all, maximize and close on the right of the tabs.
     auto *panelActions = new QWidget;
     auto *panelLayout = new QHBoxLayout(panelActions);
-    panelLayout->setContentsMargins(0, 0, 6, 0);
+    panelLayout->setContentsMargins(0, 6, 8, 7); // as tall as the tabs, so both share a centre line
     panelLayout->setSpacing(2);
     auto *filter = m_problemFilter = new QLineEdit;
     filter->setObjectName("problemFilter");
@@ -1613,23 +1735,23 @@ Window::Window() : m_runner(this)
             group->setHidden(group->childCount() && !shown);
         }
     });
-    auto panelButton = [&](const char *svg, const QString &tip)
+    auto panelButton = [&](const QString &icon, const QString &tip)
     {
         auto *button = new QToolButton;
         button->setObjectName("panelAction");
-        button->setIcon(QIcon(svgPixmap(svg, "#BEC9C6", 16)));
+        setGlyph(button, icon);
         button->setToolTip(tip);
         button->setAccessibleName(tip.section(" · ", 0, 0));
         panelLayout->addWidget(button);
         return button;
     };
     panelLayout->addWidget(filter);
-    auto *collapse = m_collapseProblems = panelButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.5 8h5"/></svg>)", "Collapse all");
+    auto *collapse = m_collapseProblems = panelButton("rectangle_compress_vertical", "Collapse all");
     connect(collapse, &QToolButton::clicked, m_problemsView, &QTreeWidget::collapseAll);
-    auto *maximize = m_panelMaximize = panelButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>)", "Maximize panel");
+    auto *maximize = m_panelMaximize = panelButton("chevron_up", "Maximize panel");
     connect(maximize, &QToolButton::clicked, this, &Window::toggleMaximizePanel);
-    auto *closePanel = panelButton(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>)", "Close panel · Ctrl+J");
-    connect(closePanel, &QToolButton::clicked, this, [this] { if (m_panelMaximized) toggleMaximizePanel(); m_panel->hide(); });
+    auto *closePanel = panelButton("xmark", "Close panel · Ctrl+J");
+    connect(closePanel, &QToolButton::clicked, this, [this] { showPanel(false); });
     m_panel->setCornerWidget(panelActions, Qt::TopRightCorner);
     connect(m_panel, &QTabWidget::currentChanged, this, [this](int)
     {
@@ -1639,7 +1761,7 @@ Window::Window() : m_runner(this)
         else if (m_panel->currentWidget() == m_agent) m_agent->refresh();
         else return;
         // Give diffs and terminal sessions enough vertical room.
-        if (m_panelCollapsed) setPanelCollapsed(false);
+        showPanel();
         if (const QList<int> sizes = m_vertical->sizes(); !m_panelMaximized && sizes.size() == 2)
         {
             const int total = sizes[0] + sizes[1], wanted = total * 45 / 100;
@@ -1655,18 +1777,28 @@ Window::Window() : m_runner(this)
     m_vertical->setStretchFactor(0, 1);
     m_vertical->setStretchFactor(1, 0);
     m_vertical->setChildrenCollapsible(false);
-    setPanelCollapsed(true);
-    connect(m_panel, &QTabWidget::tabBarClicked, this, [this] { if (m_panelCollapsed) setPanelCollapsed(false); });
+    m_panel->setUsesScrollButtons(false); // narrow, the names shorten and none drops out
+    m_panel->installEventFilter(this);
+    m_panel->hide();
     m_horizontal = new QSplitter;
     m_horizontal->addWidget(m_side);
-    m_horizontal->addWidget(m_vertical);
+    auto *column = new QWidget;
+    column->setObjectName("editorColumn");
+    auto *columnLayout = new QVBoxLayout(column);
+    columnLayout->setContentsMargins(0, 0, 0, 0);
+    columnLayout->setSpacing(0);
+    columnLayout->addWidget(m_header);
+    columnLayout->addWidget(m_findBar);
+    columnLayout->addWidget(m_vertical, 1);
+    columnLayout->addWidget(m_footer);
+    m_horizontal->addWidget(column);
     m_horizontal->addWidget(m_pdfPane);
     m_horizontal->setSizes({200, 540, 540});
     m_horizontal->setStretchFactor(0, 0);
     m_horizontal->setStretchFactor(1, 1);
     m_horizontal->setStretchFactor(2, 1);
     m_horizontal->setChildrenCollapsible(false);
-    for (auto *splitter : {m_horizontal, m_vertical}) splitter->setHandleWidth(1); // hairlines between flush panes
+    for (auto *splitter : {m_horizontal, m_vertical}) splitter->setHandleWidth(1); // the panes tell themselves apart by tone
     auto *row = m_row = new QHBoxLayout;
     row->setSpacing(0);
     row->setContentsMargins(0, 0, 0, 0);
@@ -1693,7 +1825,7 @@ Window::Window() : m_runner(this)
     {
         m_buildTimer.stop();
         m_build->setIcon(m_runIcon);
-        m_build->setText("Build");
+        m_build->setAccessibleName("Build");
         m_build->setToolTip("Build · F5");
         if (m_runner.cancelled()) { m_pendingSyncAfterBuild = false; keepStatus("Build stopped"); return; }
         // Always the latest log: when nothing changed, latexmk does not rerun and keeps the old
@@ -1715,9 +1847,8 @@ Window::Window() : m_runner(this)
         else if (!pdf.isEmpty() && log.open(QIODevice::ReadOnly))
             problems = BuildRunner::parseLog(QString::fromUtf8(log.readAll()), directory);
         setProblems(problems, directory, success);
-        styleProblemCounters(m_errorCount, m_warningCount, true, success);
         int errors = int(std::count_if(problems.cbegin(), problems.cend(), [](const Problem &p) { return p.error; }));
-        int warnings = int(problems.size()) - errors;
+        const int warnings = int(problems.size()) - errors;
         m_status->setStyleSheet(success ? QString() : themed("color:#FFB4AB;"));
         if (success)
             keepStatus(warnings ? QString("Build succeeded · %1 warning%2").arg(warnings).arg(warnings == 1 ? "" : "s") : "Build succeeded");
@@ -1739,8 +1870,7 @@ Window::Window() : m_runner(this)
         if (!success)
         {
             m_panel->setCurrentWidget(errors ? static_cast<QWidget *>(m_problemsView) : m_log);
-            m_panel->show();
-            setPanelCollapsed(false);
+            showPanel();
         }
         emit buildFinished(success);
     });
@@ -1751,7 +1881,7 @@ Window::Window() : m_runner(this)
         m_page->setMaximum(std::max(1, pages));
         updatePageCountLabel();
         // As wide as its digits, so "1 / 12" reads as one phrase from the left edge, not a box with a gap.
-        m_page->setFixedWidth(m_page->fontMetrics().horizontalAdvance(QString(QString::number(std::max(1, pages)).size(), '0')) + 8);
+        m_page->setFixedWidth(std::max(26, m_page->fontMetrics().horizontalAdvance(QString(QString::number(std::max(1, pages)).size(), '0')) + 8)); // wide enough to click
         if (m_pendingPage) { m_pdf->goToPage(m_pendingPage, m_pendingY); m_pendingPage = 0; }
         if (std::exchange(m_pendingSyncAfterBuild, false)) forwardSync();
     });
@@ -1941,8 +2071,10 @@ void Window::searchProject(const QString &query, bool references)
             if (end < 0) end = text.size();
             int left = std::max(start, pos - 60);
             auto *item = new QTreeWidgetItem(m_results);
-            item->setText(0, QString("%1:%2:%3    %4").arg(name).arg(line).arg(pos - start + 1)
-                .arg(text.mid(left, std::min(200, end - left)).trimmed()));
+            item->setText(0, text.mid(left, std::min(200, end - left)).trimmed());
+            item->setText(1, QString("%1 · Ln %2").arg(name).arg(line));
+            item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            item->setForeground(1, themeColor("#BEC9C6"));
             item->setData(0, Qt::UserRole, path);
             item->setData(0, Qt::UserRole + 1, line);
             item->setData(0, Qt::UserRole + 2, pos - start);
@@ -1960,8 +2092,7 @@ void Window::searchProject(const QString &query, bool references)
         }
     };
     m_panel->setCurrentWidget(m_results);
-    m_panel->show();
-    if (m_panelCollapsed) setPanelCollapsed(false);
+    showPanel();
     auto finish = [this, query, references](bool complete)
     {
         const int count = m_results->topLevelItemCount();
@@ -2071,6 +2202,7 @@ void Window::refreshOutline()
     if (!editor) return;
     const auto files = editor->projectSources();
     const QDir base = QFileInfo(files.first().path).absoluteDir();
+    const QIcon icons[] = {plainIcon("tag", "#899391"), plainIcon("doc_text", "#899391"), plainIcon("flag", "#CCA700")}; // label, file, TODO
     for (const auto &file : files)
     {
         auto *group = m_outline->invisibleRootItem();
@@ -2080,6 +2212,8 @@ void Window::refreshOutline()
             group->setData(0, Qt::UserRole + 2, file.path);
             group->setData(0, Qt::UserRole, 1);
             group->setData(0, Qt::UserRole + 1, -1);
+            group->setIcon(0, fileIcon(file.path));
+            group->setToolTip(0, file.path);
         }
         QList<QPair<int, QTreeWidgetItem *>> parents;
         for (const auto &entry : Editor::outline(file.text, editor->typst()))
@@ -2087,14 +2221,16 @@ void Window::refreshOutline()
             if (entry.kind == OutlineEntry::Section)
                 while (!parents.isEmpty() && parents.last().first >= entry.level) parents.removeLast();
             auto *item = parents.isEmpty() ? new QTreeWidgetItem(group) : new QTreeWidgetItem(parents.last().second);
-            static const QStringList prefixes = {"", "label  ", "file  ", "TODO  "};
-            static const QStringList colors = {"#BEC9C6", "#79BFD6", "#B294BB", "#CCA700"};
-            item->setText(0, prefixes[entry.kind] + (entry.title.isEmpty() ? "…" : entry.title));
-            item->setForeground(0, themeColor(colors[entry.kind]));
+            item->setText(0, entry.title.isEmpty() ? "…" : entry.title);
+            if (entry.kind != OutlineEntry::Section)
+            {
+                item->setIcon(0, icons[entry.kind - 1]);
+                item->setForeground(0, themeColor("#BEC9C6"));
+            }
             item->setData(0, Qt::UserRole, entry.line);
             item->setData(0, Qt::UserRole + 1, entry.kind);
             item->setData(0, Qt::UserRole + 2, file.path);
-            item->setToolTip(0, QString("Line %1").arg(entry.line));
+            item->setToolTip(0, QString("%1 · line %2").arg(QStringList{"Section", "Label", "File", "To do"}[entry.kind]).arg(entry.line));
             if (entry.kind == OutlineEntry::Section) parents.append({entry.level, item});
         }
     }
@@ -2109,7 +2245,7 @@ void Window::openWorkspace(const QString &directory)
     m_workspace = QDir::cleanPath(info.absoluteFilePath()); // no trailing slash, so the folder has a name
     m_files->setRootIndex(m_fileModel->setRootPath(m_workspace));
     m_expandedFolders.clear();
-    m_collapseButton->setEnabled(false);
+    m_collapseFolders->setEnabled(false);
     if (m_git->isVisible()) m_git->refresh();
     m_rootButton->setText(QFileInfo(m_workspace).fileName());
     m_rootButton->setToolTip(m_workspace);
@@ -2141,29 +2277,29 @@ void Window::toggleZen()
     }
     if (!m_zenHint)
     {
-        m_zenHint = new QLabel("Esc to leave Focus", this);
+        m_zenHint = new QPushButton("Leave Focus · Esc", this);
         m_zenHint->setStyleSheet(themed("color:#BEC9C6; font-size:11px;"));
+        m_zenHint->setFocusPolicy(Qt::NoFocus);
+        connect(m_zenHint, &QPushButton::clicked, this, &Window::toggleZen);
         m_zenHint->adjustSize();
     }
-    for (QWidget *widget : {m_side, m_pdfPane, static_cast<QWidget *>(m_panel), m_topBar, static_cast<QWidget *>(statusBar())})
+    for (QWidget *widget : {m_side, m_pdfPane, static_cast<QWidget *>(m_panel), m_topBar, m_header, m_footer})
         if (widget && widget->isVisible()) { m_zenHidden << widget; widget->hide(); }
     if (!m_zenHidden.isEmpty())
     {
         placeZen();
-        m_zenHint->move(width() - m_zenHint->width() - 18, height() - m_zenHint->height() - 8); // bottom right: the status bar is hidden
+        m_zenHint->move(width() - m_zenHint->width() - 18, height() - m_zenHint->height() - 8); // bottom right
         m_zenHint->show();
         m_zenHint->raise();
     }
     if (auto *editor = currentEditor()) editor->setFocus();
 }
 
-void Window::setPanelCollapsed(bool on)
+void Window::showPanel(bool on)
 {
-    m_panelCollapsed = on;
-    const int strip = m_panel->tabBar()->sizeHint().height() + 12;
-    m_panel->setMaximumHeight(on ? strip : QWIDGETSIZE_MAX);
-    // The splitter keeps the old height for a capped widget and leaves it empty; hand it to the editor.
-    if (on) { m_vertical->setSizes({10000, strip}); return; }
+    if (!on && m_panelMaximized) toggleMaximizePanel();
+    m_panel->setVisible(on);
+    if (!on) return;
     const QList<int> sizes = m_vertical->sizes();
     const int total = sizes.value(0) + sizes.value(1);
     if (sizes.value(1) < 120 && total > 400) m_vertical->setSizes({total - 170, 170});
@@ -2171,8 +2307,9 @@ void Window::setPanelCollapsed(bool on)
 
 void Window::setPdfLoaded(bool loaded)
 {
+    m_pageCount->setContentsMargins(loaded ? 0 : 10, 0, 0, 0);
     // Without a document the bar says so and nothing else: no page, zoom or toggles to press.
-    for (auto *child : m_pdfBar->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) child->setVisible(loaded || child == m_pageCount);
+    for (QWidget *widget : std::initializer_list<QWidget *>{m_page, m_pdfName, m_zoomPill, m_viewPill}) widget->setVisible(loaded);
     if (!loaded)
     {
         m_pdfPages = 0;
@@ -2183,6 +2320,8 @@ void Window::setPdfLoaded(bool loaded)
 
 void Window::updatePageCountLabel()
 {
+    m_pdfName->setText(QFileInfo(m_pdf->path()).fileName());
+    m_pdfName->setToolTip(QDir::toNativeSeparators(m_pdf->path()));
     if (m_pdfPages <= 0)
     {
         m_pageCount->setTextFormat(Qt::PlainText);
@@ -2292,7 +2431,7 @@ void Window::placeWelcome()
 void Window::placeZen()
 {
     int side = std::max(0, (width() - 1000) / 2);
-    m_row->setContentsMargins(side, 0, side, 0);
+    m_row->setContentsMargins(side, 12, side, 0);
 }
 
 void Window::noteLocation()
@@ -2309,6 +2448,7 @@ void Window::noteLocation()
     m_here = here;
     m_backButton->setEnabled(!m_back.isEmpty());
     m_forwardButton->setEnabled(!m_forward.isEmpty());
+    for (auto *button : {m_backButton, m_forwardButton}) button->setVisible(!m_back.isEmpty() || !m_forward.isEmpty());
 }
 
 void Window::navigate(bool forward)
@@ -2339,7 +2479,10 @@ void Window::showPalette(bool files)
             QMenu *menu = top->menu();
             if (!menu) continue;
             const QString group = QString(menu->title()).remove('&');
+            QList<QAction *> actions = menu->actions();
             for (QAction *action : menu->actions())
+                if (action->menu() && group != "File") actions << action->menu()->actions(); // Folding, Math…; not templates and recent files
+            for (QAction *action : actions)
                 if (!action->isSeparator() && !action->menu() && action->isEnabled() && !action->text().isEmpty())
                     items.append({QString(action->text()).remove('&'), group, action->shortcut().toString(QKeySequence::NativeText),
                                   [action] { action->trigger(); }});
@@ -2411,10 +2554,10 @@ Editor *Window::newDocument(const QString &text)
     editor->setPlainText(text);
     editor->document()->setModified(false);
     int index = m_tabs->addTab(editor, "Untitled");
-    // × and the file icon share one 16 px slot: the icon, or × under the pointer, or • when modified.
+    // One slot: × under the pointer or on the current tab, • when modified.
     auto *lead = new QWidget;
     auto *leadLayout = new QHBoxLayout(lead);
-    leadLayout->setContentsMargins(6, 0, 0, 0);
+    leadLayout->setContentsMargins(4, 0, 0, 6); // the tabs have 6 px more air below than above
     leadLayout->setSpacing(4);
     auto *close = new QToolButton;
     close->setObjectName("tabClose");
@@ -2423,14 +2566,10 @@ Editor *Window::newDocument(const QString &text)
     close->setToolTip("Close · Ctrl+W");
     close->setAccessibleName("Close tab");
     connect(close, &QToolButton::clicked, this, [this, editor] { closeTab(m_tabs->indexOf(editor)); });
-    auto *icon = new QLabel;
-    icon->setAttribute(Qt::WA_TransparentForMouseEvents); // clicks select the tab
     leadLayout->addWidget(close);
-    leadLayout->addWidget(icon);
-    icon->setFixedSize(16, 16);
-    close->setFixedSize(16, 16);
-    close->hide();
+    close->setFixedSize(20, 20);
     lead->setFixedSize(lead->sizeHint()); // QTabBar would squeeze it otherwise
+    close->hide();
     m_tabs->tabBar()->setTabButton(index, QTabBar::LeftSide, lead); // left, as tabActionLocation: left
     m_tabs->setCurrentWidget(editor);
     setTabTitle(editor); // icon and × now that the left widget exists
@@ -2479,14 +2618,13 @@ void Window::setTabTitle(Editor *editor)
     {
         // A newer file on disk that was not loaded stays marked until a save or reload settles it.
         m_tabs->setTabText(index, editor->property("conflict").toBool() ? name + " · changed on disk" : name);
-        // addTab() reports the new tab as current before its left widget exists.
-        if (QWidget *lead = m_tabs->tabBar()->tabButton(index, QTabBar::LeftSide))
-            lead->findChild<QLabel *>()->setPixmap(fileIcon(path.isEmpty() ? "Untitled.tex" : name).pixmap(16, 16));
         m_tabs->setTabToolTip(index, path);
     }
     updateTabButtons();
     updateTabHints();
     if (editor != currentEditor()) return;
+    m_title->setText(m_tabs->tabText(index) + (editor->document()->isModified() ? " — Edited" : ""));
+    m_title->setToolTip(path);
     m_engine->setVisible(!editor->typst());
     m_typstLabel->setVisible(editor->typst());
     setWindowTitle((editor->document()->isModified() ? "● " : "") + name + (m_workspace.isEmpty() ? "" : " — " + QFileInfo(m_workspace).fileName()) + " — FoliTeX");
@@ -2538,6 +2676,14 @@ void Window::syncPdfToTab(Editor *editor)
     const QString built = BuildRunner::pdfPath(root);
     if (QFileInfo::exists(built) && (m_pdf->path().isEmpty() || QFileInfo(built) != QFileInfo(m_pdf->path())))
         openPdf(built);
+    // Not built yet: another project's output would pass for this one's.
+    const QString shown = m_pdf->path(), folder = path.startsWith(m_workspace + '/') && !m_workspace.isEmpty() ? m_workspace : QFileInfo(root).absolutePath();
+    if (QFileInfo::exists(built) || !shown.contains("/.folitex-build/") || shown.startsWith(folder + '/')) return;
+    if (!m_watcher.files().isEmpty()) m_watcher.removePaths(m_watcher.files());
+    m_pdf->clear();
+    setPdfLoaded(false);
+    setProblems({}, {}, false);
+    keepStatus({});
 }
 
 void Window::setEditorFont(const QFont &font)
@@ -2585,9 +2731,11 @@ void Window::showSettings()
     QDialog dialog(this);
     dialog.setWindowTitle("Settings");
     auto *form = new QFormLayout(&dialog);
-    form->setContentsMargins(16, 16, 16, 12);
+    form->setContentsMargins(20, 20, 20, 16);
     form->setVerticalSpacing(10);
+    form->setHorizontalSpacing(16);
     auto *family = new QFontComboBox;
+    family->setEditable(false);
     family->setFontFilters(QFontComboBox::MonospacedFonts);
     family->setCurrentFont(currentEditor() ? currentEditor()->font() : font());
     auto *size = new QSpinBox;
@@ -2596,26 +2744,31 @@ void Window::showSettings()
     size->setValue(qRound(currentEditor() ? currentEditor()->font().pointSizeF() : 11));
     auto *fontRow = new QHBoxLayout;
     fontRow->addWidget(family, 1);
+    fontRow->addSpacing(8);
     fontRow->addWidget(size);
     form->addRow("Editor font", fontRow);
     auto *theme = new QComboBox;
     theme->addItems({"Dark", "Light"});
     theme->setCurrentIndex(lightTheme() ? 1 : 0);
-    auto *restart = new QLabel("Restart FoliTeX to apply the theme.");
-    restart->setVisible(false);
-    connect(theme, &QComboBox::currentIndexChanged, restart, [restart, theme] { restart->setVisible((theme->currentIndex() == 1) != lightTheme()); });
+    auto *restart = new QLabel("A new theme applies the next time FoliTeX starts.");
+    restart->setObjectName("formHint");
     form->addRow("Theme", theme);
     form->addRow("", restart);
     auto *engine = new QComboBox;
     for (int i = 0; i < m_engine->count(); ++i) engine->addItem(m_engine->itemText(i));
     engine->setCurrentText(m_engine->currentText());
     form->addRow("Engine", engine);
-    auto *buildOnSave = new QCheckBox("Build after each Ctrl+S");
-    buildOnSave->setChecked(m_buildOnSaveAction->isChecked());
-    form->addRow("On save", buildOnSave);
-    auto *wrap = new QCheckBox("Wrap long lines (Alt+Z)");
-    wrap->setChecked(m_wordWrap);
-    form->addRow("Editor", wrap);
+    auto check = [form](const QString &row, const QString &text, bool on)
+    {
+        auto *box = new QCheckBox(text);
+        box->setChecked(on);
+        form->addRow(row, box);
+        return box;
+    };
+    auto *buildOnSave = check("Build", "Build after each save", m_buildOnSaveAction->isChecked());
+    auto *sync = check("", "Show the cursor's place in the PDF after a build", m_syncAfterBuildAction->isChecked());
+    auto *wrap = check("Editor", "Wrap long lines", m_wordWrap);
+    auto *bar = check("", "Show a toolbar on selected text", m_selectionBarAction->isChecked());
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -2627,7 +2780,10 @@ void Window::showSettings()
     setEditorFont(chosen);
     m_engine->setCurrentText(engine->currentText());
     m_buildOnSaveAction->setChecked(buildOnSave->isChecked());
+    m_syncAfterBuildAction->setChecked(sync->isChecked());
     setWordWrap(wrap->isChecked());
+    m_selectionBarAction->setChecked(bar->isChecked());
+    Editor::selectionBarEnabled = bar->isChecked();
     // Read at start-up, before any widget exists; the other settings are saved on quit (main.cpp).
     QSettings().setValue("theme", theme->currentIndex() == 1 ? "light" : "dark");
 }
@@ -2671,8 +2827,8 @@ bool Window::deleteEntry(const QString &path, bool ask)
 {
     QFileInfo info(path);
     if (!info.exists() || QDir::cleanPath(path) == m_workspace) return false;
-    if (ask && QMessageBox::question(this, "Delete", QString("Move \u2018%1\u2019%2 to the trash?")
-            .arg(info.fileName(), info.isDir() ? " and its contents" : ""), QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes)
+    if (ask && !confirm(this, "Delete", QString("Move \u2018%1\u2019%2 to the trash?")
+            .arg(info.fileName(), info.isDir() ? " and its contents" : ""), "Move to trash"))
         return false;
     if (!QFile::moveToTrash(path)) { m_status->setText("Cannot move " + info.fileName() + " to the trash."); return false; }
     // Tabs of deleted files close unless they hold unsaved edits, which a save writes back.
@@ -2866,7 +3022,15 @@ bool Window::save(Editor *editor, bool saveAs)
         }
     if (absolute == current && QFileInfo::exists(path) && (editor->property("conflict").toBool()
             || QFileInfo(path).lastModified() != editor->property("mtime").toDateTime()))
-        if (QMessageBox::question(this, "File changed", "The file was modified on disk. Overwrite it with the open contents?") != QMessageBox::Yes) return false;
+    {
+        QMessageBox ask(QMessageBox::Warning, "File changed", QFileInfo(path).fileName() + " has changed on disk since you opened it. Overwriting loses that version.",
+            QMessageBox::Cancel, this);
+        auto *overwrite = ask.addButton("Overwrite", QMessageBox::DestructiveRole);
+        ask.button(QMessageBox::Cancel)->setText("Keep editing");
+        ask.setDefaultButton(QMessageBox::Cancel);
+        ask.exec();
+        if (ask.clickedButton() != overwrite) return false;
+    }
     QString text = editor->document()->toRawText();
     text.replace(QChar::ParagraphSeparator, QChar::LineFeed);
     text.replace(QChar::LineSeparator, QChar::LineFeed);
@@ -2943,8 +3107,7 @@ void Window::closeEvent(QCloseEvent *event)
 {
     if (m_runner.running())
     {
-        if (QMessageBox::question(this, "Build running", "A build is running. Stop it and close?",
-                QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) { event->ignore(); return; }
+        if (!confirm(this, "Build running", "A build is running. Stop it and close?", "Stop and close")) { event->ignore(); return; }
         m_runner.stop(); // ~BuildRunner kills whatever is left of the process group
     }
     for (int i = 0; i < m_tabs->count(); ++i)
@@ -2986,7 +3149,7 @@ void Window::build()
     m_buildLabel = isTypst(root) ? QString("Building with Typst…") : magic.isEmpty() ? QString("Building…") : QString("Building with %1 (magic comment)…").arg(magic);
     m_buildElapsed.start();
     m_status->setStyleSheet({});
-    m_status->setText(m_buildLabel); m_build->setIcon(m_stopIcon); m_build->setText("Stop"); m_build->setToolTip("Stop build · F5");
+    m_status->setText(m_buildLabel); m_build->setIcon(m_stopIcon); m_build->setAccessibleName("Stop build"); m_build->setToolTip("Stop build · F5");
     m_lastRoot = root;
     if (m_runner.start(source, m_engine->currentText())) m_buildTimer.start();
 }
@@ -3123,24 +3286,18 @@ void Window::updateFindCount()
         : current < 0 ? QString("%1 result%2").arg(count).arg(count == 1 ? "" : "s") : QString("%1 of %2").arg(current + 1).arg(count));
 }
 
-void Window::placeFind()
-{
-    if (!m_findBar->isVisible()) return;
-    // About 480 px like VS Code, narrower when the editor is; the find field absorbs the difference.
-    int width = std::min(std::max(m_findBar->sizeHint().width(), 480), m_tabs->width() - 22);
-    m_findBar->resize(std::max(width, m_findBar->minimumSizeHint().width()), m_findBar->sizeHint().height());
-    // Left of the editor's vertical scroll bar, just below the tabs.
-    m_findBar->move(std::max(0, m_tabs->width() - m_findBar->width() - 18), m_tabs->tabBar()->height());
-    m_findBar->raise();
-}
-
 // VS Code: × on the active or hovered tab, ● for unsaved changes (× when the dot is hovered),
 // and an invisible button elsewhere so tab widths never jump.
+void Window::updateTabList()
+{
+    int width = 0;
+    for (int i = 0; i < m_tabs->count(); ++i) width += m_tabs->tabBar()->tabRect(i).width();
+    m_tabList->setVisible(m_tabs->count() > 1 && width > m_tabs->width() - 20);
+}
+
 void Window::updateTabButtons()
 {
-    static const char *closeSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/></svg>)";
-    static const char *dotSvg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>)";
-    static const QPixmap closePixmap = svgPixmap(closeSvg, "#BEC9C6", 16), dotPixmap = svgPixmap(dotSvg, "#BEC9C6", 16);
+    static const QPixmap closePixmap = iconPixmap("xmark"), dotPixmap = iconPixmap("dot");
     for (int i = 0; i < m_tabs->count(); ++i)
     {
         QWidget *lead = m_tabs->tabBar()->tabButton(i, QTabBar::LeftSide);
@@ -3153,7 +3310,6 @@ void Window::updateTabButtons()
         icon.addPixmap(closePixmap, QIcon::Active);
         button->setIcon(icon);
         button->setVisible(hover || modified);
-        if (auto *file = lead->findChild<QLabel *>()) file->setVisible(!hover && !modified);
     }
 }
 
@@ -3181,6 +3337,7 @@ void Window::updateTabHints()
             });
             if (unique || depth == folders.size()) hint = candidate;
         }
+        hint = m_tabs->fontMetrics().elidedText(hint, Qt::ElideMiddle, 180);
         auto *label = qobject_cast<QLabel *>(m_tabs->tabBar()->tabButton(i, QTabBar::RightSide));
         if (label && label->text() == hint) continue;
         if (label) { m_tabs->tabBar()->setTabButton(i, QTabBar::RightSide, nullptr); label->deleteLater(); }
@@ -3216,10 +3373,8 @@ Window::~Window()
 // Problems panel, grouped by file like VS Code's; editors get squiggles for their file.
 void Window::setProblems(const QList<Problem> &problems, const QString &directory, bool success)
 {
-    const QByteArray errorHex = themeColor("#FFB4AB").name().toUtf8();
-    const QByteArray warningHex = themeColor("#CCA700").name().toUtf8();
-    const QIcon errorIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/></svg>)", errorHex.constData(), 16));
-    const QIcon warningIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3.2m0 1.6v.1"/></svg>)", warningHex.constData(), 16));
+    const QIcon errorIcon = plainIcon("xmark_circle_fill", "#FFB4AB");
+    const QIcon warningIcon = plainIcon("exclamationmark_triangle_fill", "#CCA700");
     // Empty: the centred message instead of a list; the filter and list actions only once there is a list.
     m_problemsEmpty->setVisible(problems.isEmpty());
     // Before any build there is nothing to vouch for: say so instead of reporting a clean result.
@@ -3236,7 +3391,7 @@ void Window::setProblems(const QList<Problem> &problems, const QString &director
             ? QString("The build at %1 reported no errors or warnings.").arg(QTime::currentTime().toString("HH:mm"))
             : "Build the document to check it. Warnings and errors appear here, and F8 steps through them.");
     }
-    if (problems.isEmpty() && success && m_vertical) setPanelCollapsed(true);
+    if (problems.isEmpty() && success && m_vertical && m_panel->currentWidget() == m_problemsView) showPanel(false);
     updatePanelActions();
     m_problems = problems;
     m_problemsTime = QDateTime::currentDateTime();
@@ -3276,7 +3431,8 @@ void Window::setProblems(const QList<Problem> &problems, const QString &director
     int errors = int(std::count_if(problems.cbegin(), problems.cend(), [](const Problem &p) { return p.error; }));
     m_errorCount->setText(QString::number(errors));
     m_warningCount->setText(QString::number(problems.size() - errors));
-    styleProblemCounters(m_errorCount, m_warningCount, built);
+    m_errorCount->setVisible(errors > 0);
+    m_warningCount->setVisible(problems.size() > errors);
     for (int i = 0; i < m_tabs->count(); ++i)
         if (auto *editor = qobject_cast<Editor *>(m_tabs->widget(i))) applyProblems(editor);
 }
@@ -3301,8 +3457,7 @@ void Window::askAgent(const QString &prompt)
             && !editor->property("path").toString().isEmpty() && !save(editor))
             return;
     if (m_panelMaximized) toggleMaximizePanel();
-    m_panel->show();
-    if (m_panelCollapsed) setPanelCollapsed(false);
+    showPanel();
     m_panel->setCurrentWidget(m_agent);
     m_agent->send(QString(prompt).replace(QRegularExpression("\\s*\\n\\s*"), " ")); // Enter would submit early
 }
@@ -3321,9 +3476,8 @@ void Window::askAboutSelection()
     if (last > first && document->findBlock(cursor.selectionEnd()).position() == cursor.selectionEnd()) --last;
     const QString file = QDir(m_agent->directory()).relativeFilePath(editor->property("path").toString());
     const QString where = first == last ? QString("%1 line %2").arg(file).arg(first) : QString("%1 lines %2-%3").arg(file).arg(first).arg(last);
-    bool ok = false;
-    const QString question = QInputDialog::getText(this, "Ask agent", "About " + where + ":", QLineEdit::Normal, {}, &ok);
-    if (ok && !question.trimmed().isEmpty()) askAgent("In " + where + ": " + question.trimmed());
+    const QString question = askText(this, "Ask agent", "About " + where + ":", {}, "Ask");
+    if (!question.trimmed().isEmpty()) askAgent("In " + where + ": " + question.trimmed());
 }
 
 void Window::fixWithAgent(int index)
@@ -3374,7 +3528,7 @@ void Window::updatePanelActions()
     if (!m_panel) return;
     const bool onProblems = m_panel->currentIndex() == 0;
     const bool hasProblems = !m_problems.isEmpty();
-    if (m_collapseProblems) m_collapseProblems->setVisible(onProblems && hasProblems);
+    if (m_collapseProblems) m_collapseProblems->setVisible(onProblems && hasProblems && m_panel->width() >= 440);
     auto *actions = m_panel->cornerWidget(Qt::TopRightCorner);
     if (m_problemFilter)
     {
@@ -3398,13 +3552,13 @@ void Window::toggleMaximizePanel()
     m_panelMaximized = !m_panelMaximized;
     if (m_panelMaximized)
     {
-        if (m_panelCollapsed) setPanelCollapsed(false);
+        showPanel();
         m_verticalPreMaximizedSizes = m_vertical ? m_vertical->sizes() : QList<int>{};
         m_tabs->hide();
         if (m_vertical) m_vertical->setSizes({0, m_vertical->height()});
         if (m_panelMaximize)
         {
-            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>)", "#BEC9C6", 16)));
+            setGlyph(m_panelMaximize, "chevron_down");
             m_panelMaximize->setToolTip("Restore panel");
             m_panelMaximize->setAccessibleName("Restore panel");
         }
@@ -3424,7 +3578,7 @@ void Window::toggleMaximizePanel()
         }
         if (m_panelMaximize)
         {
-            m_panelMaximize->setIcon(QIcon(svgPixmap(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>)", "#BEC9C6", 16)));
+            setGlyph(m_panelMaximize, "chevron_up");
             m_panelMaximize->setToolTip("Maximize panel");
             m_panelMaximize->setAccessibleName("Maximize panel");
         }
@@ -3503,13 +3657,24 @@ bool Window::eventFilter(QObject *object, QEvent *event)
     if (object == this && event->type() == QEvent::Resize && !m_zenHidden.isEmpty()) placeZen();
     if (m_welcome && object == m_welcome->parentWidget() && event->type() == QEvent::Resize) placeWelcome();
     if (object == this && event->type() == QEvent::Resize && m_zenHint && m_zenHint->isVisible())
-        m_zenHint->move(width() - m_zenHint->width() - 18, height() - m_zenHint->height() - 8); // bottom right: the status bar is hidden
+        m_zenHint->move(width() - m_zenHint->width() - 18, height() - m_zenHint->height() - 8); // bottom right
     if (event->type() == QEvent::Shortcut && qobject_cast<QAction *>(object))
     {
         m_viaShortcut = true; // the action triggers synchronously inside this event
         QTimer::singleShot(0, this, [this] { m_viaShortcut = false; });
     }
     // Any wheel or touchpad movement over the tabs scrolls them; Qt would switch tabs instead.
+    if (object == m_panel && event->type() == QEvent::Resize)
+        if (const bool narrow = m_panel->width() < 440; narrow != m_panel->property("narrow").toBool())
+        {
+            m_panel->setProperty("narrow", narrow); // closer tabs, see the style sheet
+            m_panel->tabBar()->style()->unpolish(m_panel->tabBar());
+            m_panel->tabBar()->style()->polish(m_panel->tabBar());
+        }
+    if (object == m_panel && event->type() == QEvent::Resize) m_panel->setElideMode(m_panel->width() < 330 ? Qt::ElideRight : Qt::ElideNone);
+    if (object == m_pdfBar && event->type() == QEvent::Resize) m_viewPill->setVisible(m_pdfPages > 0 && m_pdfBar->width() >= 300);
+    if ((object == m_tabs && event->type() == QEvent::Resize) || (object == m_tabs->tabBar() && event->type() == QEvent::LayoutRequest))
+        QTimer::singleShot(0, this, &Window::updateTabList);
     if (object == m_tabs->tabBar() && event->type() == QEvent::Wheel)
     {
         auto *wheel = static_cast<QWheelEvent *>(event);
@@ -3530,6 +3695,5 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         int hover = event->type() == QEvent::Leave ? -1 : m_tabs->tabBar()->tabAt(static_cast<QMouseEvent *>(event)->position().toPoint());
         if (hover != m_hoverTab) { m_hoverTab = hover; updateTabButtons(); }
     }
-    if (object == m_tabs && event->type() == QEvent::Resize) placeFind();
     return QMainWindow::eventFilter(object, event);
 }

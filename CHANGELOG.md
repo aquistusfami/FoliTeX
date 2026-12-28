@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- A calmer interface in the style of native macOS editors, in both themes: one icon set, a
+  title that marks unsaved changes, and one row of controls. All menus are in the **⋯** button.
+  View → Menu bar brings the classic row back, and a lone Alt shows it once.
+- The bottom panel stays closed until there is something to show. Error and warning counts
+  appear only when there are any.
+- Find and replace has a row of its own and no longer covers the text. Find in the PDF looks
+  and works the same way.
+- The bottom panel's tabs share one look: lists with the place on the right, one fixed-width
+  font, and agent terminal colours that fit each theme. Diffs mark added and removed lines.
+- More open files than fit: a button beside the tabs lists them all. Tabs have a right-click
+  menu to close, close the others, reveal the file or copy its path.
+- The PDF bar names the PDF. Present has a button there; Focus moved to the footer, and
+  both can be left with the mouse.
+- Buttons in dialogs say what they do. When a file has changed on disk, keeping your edits is
+  now the default, not overwriting the file.
+- The Git panel offers only the actions that can work now, and says plainly when a folder has
+  no repository.
+- A document of another project that has no PDF yet no longer stands beside the previous
+  project's PDF and problems.
+- Fix **Close environment** adding a second `\end` when the environment was already closed.
+- Fix a new file getting its extension twice when you type it with the name.
+- Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
+
 ## 0.11.0 — 2026-12-28
 
 The Windows build gets an embedded agent terminal and can update itself.

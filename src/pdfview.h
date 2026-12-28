@@ -78,6 +78,7 @@ public:
     explicit PdfView(QWidget *parent = nullptr);
     ~PdfView() override;
     void open(const QString &path);
+    void clear(); // no document
     void fitWidth();
     void setZoom(double zoom);
     bool darkPages() const { return m_dark; }

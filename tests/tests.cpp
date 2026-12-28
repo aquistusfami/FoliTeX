@@ -26,7 +26,6 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QMenuBar>
-#include <QStatusBar>
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QPushButton>
@@ -172,7 +171,7 @@ private slots:
     void panelKeyboardNavigation();
     void buildStatusElapsedAndStalePdf();
     void problemsListColumnsAndColors();
-    void statusBarProblemCountersVisibleAtStart();
+    void problemCountersShowOnlyProblems();
     void narrowWindowHidesProblemFilter();
     void magicProgramSelectsEngine();
     void keyboardPdfSourceNavigation();
@@ -320,6 +319,7 @@ void Tests::gitPanel()
     w.m_git->refresh();
     QVERIFY(w.m_git->isEnabled()); // no Git process was started
     QVERIFY(diff->toPlainText().contains("Trust it only if"));
+    QVERIFY(files->isHidden() && w.m_git->findChild<QLineEdit *>()->isHidden()); // nothing to act on yet
 #ifdef Q_OS_UNIX
     QVERIFY(!QFileInfo::exists(ran));
     click("Trust repository");
@@ -708,6 +708,22 @@ void Tests::completionAndSnippets()
     QCOMPARE(Editor::closingFor("\\begin{itemize}\n\\item a % {"), "\\end{itemize}");
     QCOMPARE(Editor::closingFor("\\begin{a}\\begin{b}\\end{b} \\{"), "\\end{a}");
     QVERIFY(Editor::closingFor("\\begin{a}x\\end{a}").isEmpty());
+    {
+        // An environment closed further on is stepped past; an open one is closed.
+        Editor closing;
+        closing.setPlainText("\\begin{a}\n\\begin{a}x\\end{a} % \\end{a}\n\n\\end{a}\n\\begin{b}");
+        auto at = closing.textCursor();
+        at.setPosition(10);
+        closing.setTextCursor(at);
+        const QString before = closing.toPlainText();
+        closing.closeEnvironment();
+        QCOMPARE(closing.toPlainText(), before);
+        QCOMPARE(closing.textCursor().position(), int(before.indexOf("\n\\begin{b}")));
+        at.movePosition(QTextCursor::End);
+        closing.setTextCursor(at);
+        closing.closeEnvironment();
+        QCOMPARE(closing.toPlainText(), before + "\\end{b}");
+    }
 
     Editor editor;
     editor.show();
@@ -923,7 +939,7 @@ void Tests::escapedBrackets()
         QTest::keyClicks(&editor, "{");
         const bool isEscaped = count % 2;
         QCOMPARE(editor.toPlainText(), prefix + (isEscaped ? "{" : "{}"));
-        QCOMPARE(editor.extraSelections().size(), isEscaped ? 1 : 3);
+        QCOMPARE(editor.extraSelections().size(), isEscaped ? 0 : 2);
         QTest::keyClick(&editor, Qt::Key_Backspace);
         QCOMPARE(editor.toPlainText(), prefix);
         editor.undoText();
@@ -940,13 +956,13 @@ void Tests::editorAidsAndOutline()
     QVERIFY(QTest::qWaitForWindowExposed(&editor));
     QTest::keyClicks(&editor, "  \\textbf{x");
     QCOMPARE(editor.toPlainText(), "  \\textbf{x}");
-    QCOMPARE(editor.extraSelections().size(), 3);
+    QCOMPARE(editor.extraSelections().size(), 2);
     QTest::keyClicks(&editor, "}");
     QCOMPARE(editor.toPlainText(), "  \\textbf{x}");
-    QCOMPARE(editor.extraSelections().size(), 3);
+    QCOMPARE(editor.extraSelections().size(), 2);
     QTest::keyClick(&editor, Qt::Key_Return);
     QCOMPARE(editor.toPlainText(), "  \\textbf{x}\n  ");
-    QCOMPARE(editor.extraSelections().size(), 1);
+    QCOMPARE(editor.extraSelections().size(), 0);
     QTest::keyClicks(&editor, "\\{(");
     QCOMPARE(editor.toPlainText(), "  \\textbf{x}\n  \\{()");
     QTest::keyClick(&editor, Qt::Key_Backspace);
@@ -1015,13 +1031,13 @@ void Tests::workspaceTree()
     names.sort();
     QCOMPARE(names, QStringList({"chapters", "main.tex"}));
     // Collapse Folders is enabled only while a folder is open, and closes them all.
-    QToolButton *collapse = nullptr;
-    for (auto *button : window.findChildren<QToolButton *>("explorerAction")) if (button->toolTip() == "Collapse Folders") collapse = button;
+    QAction *collapse = nullptr;
+    for (auto *action : window.findChild<QToolButton *>("explorerAdd")->menu()->actions()) if (action->text() == "Collapse folders") collapse = action;
     QVERIFY(collapse && !collapse->isEnabled());
     QModelIndex chapters = model->index(dir.filePath("chapters"));
     window.filesView()->expand(chapters);
     QVERIFY(collapse->isEnabled());
-    QTest::mouseClick(collapse, Qt::LeftButton);
+    collapse->trigger();
     QVERIFY(!window.filesView()->isExpanded(chapters) && !collapse->isEnabled());
     auto main = model->index(dir.filePath("main.tex"));
     window.filesView()->clicked(main);
@@ -1532,8 +1548,14 @@ void Tests::menuBarToggle()
     auto *menuBar = window.findChild<QMenuBar *>();
     QAction *toggle = nullptr;
     for (auto *action : window.actions()) if (action->text() == "Menu bar") toggle = action;
-    QVERIFY(menuBar && toggle && toggle->isCheckable() && toggle->isChecked());
-    QVERIFY(menuBar->isVisible());
+    QVERIFY(menuBar && toggle && toggle->isCheckable() && !toggle->isChecked());
+    QVERIFY(!window.menuBarShown() && !menuBar->isVisible());
+    // The menu button offers the same menus.
+    auto *button = window.findChild<QToolButton *>("menuButton");
+    QVERIFY(button && button->isVisible());
+    QCOMPARE(button->menu()->actions(), menuBar->actions());
+    toggle->trigger();
+    QVERIFY(window.menuBarShown() && menuBar->isVisible());
     toggle->trigger();
     QVERIFY(!window.menuBarShown() && !menuBar->isVisible());
     auto *editor = window.currentEditor();
@@ -1897,6 +1919,15 @@ void Tests::explorerOperations()
     // Renaming an open file moves its tab along.
     QVERIFY(model->setData(model->index(root + "/chapter.tex"), "intro.tex"));
     QCOMPARE(window.currentEditor()->property("path").toString(), root + "/intro.tex");
+    // Typing the extension as well does not give it twice.
+    window.newEntry(root, false);
+    QTRY_VERIFY(inlineEditor() && inlineEditor()->isVisible());
+    QTRY_COMPARE(inlineEditor()->selectedText(), "untitled");
+    inlineEditor()->insert("note.tex");
+    QTest::keyClick(inlineEditor(), Qt::Key_Return);
+    QTRY_VERIFY(QFileInfo::exists(root + "/note.tex"));
+    QVERIFY(!QFileInfo::exists(root + "/note.tex.tex"));
+    window.closeTab(window.m_tabs->currentIndex());
     // A new folder; renaming it moves the tabs of the files inside.
     QString folder = window.newEntry(root, true);
     QCOMPARE(folder, root + "/New Folder");
@@ -2083,14 +2114,14 @@ void Tests::fontThemeAndTemplates()
     for (const auto &[name, text] : templates)
         QVERIFY2(text.contains("\\begin{document}") && text.endsWith("\\end{document}\n"), qPrintable(name));
     // Tokens resolve per theme; colours that are not tokens pass through.
-    QCOMPARE(themeColor("#0E1514"), QColor("#1E2127"));
+    QCOMPARE(themeColor("#0E1514"), QColor("#1C1C1E"));
     QCOMPARE(themeColor("#123456"), QColor("#123456"));
     setLightTheme(true);
     auto reset = qScopeGuard([] { setLightTheme(false); });
     QCOMPARE(themeColor("#0e1514"), QColor("#FFFFFF"));
-    QCOMPARE(themed("a { background:#0E1514; color:#dde4e2; }"), "a { background:#FFFFFF; color:#24282E; }");
+    QCOMPARE(themed("a { background:#0E1514; color:#dde4e2; }"), "a { background:#FFFFFF; color:#1D1D1F; }");
     // Each colour in the text is resolved exactly once.
-    QCOMPARE(themed("#324B48 #CCE8E4"), "#D3DCE7 #1F2328");
+    QCOMPARE(themed("#324B48 #CCE8E4"), "#E2E2E6 #1D1D1F");
     // Every colour in the sources is a token (or a resolved value): an unmapped background stays
     // dark under text that turned dark, as the command palette once did.
     QSet<QString> known;
@@ -2229,12 +2260,9 @@ void Tests::findReplace()
     QTest::keyClick(window.currentEditor(), Qt::Key_H, Qt::ControlModifier);
     auto *widget = window.findChild<QWidget *>("findWidget");
     QVERIFY(widget && widget->isVisible());
-    // The widget floats inside the editor area, at its top-right corner.
-    QRect editorArea(window.currentEditor()->mapTo(&window, QPoint()), window.currentEditor()->size());
-    QRect area(widget->mapTo(&window, QPoint()), widget->size());
-    auto describe = [](QRect r) { return QString("(%1,%2 %3x%4)").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()); };
-    QVERIFY2(editorArea.contains(area), qPrintable("widget " + describe(area) + " outside editor " + describe(editorArea)));
-    QVERIFY(editorArea.right() - area.right() < 40);
+    // It is a row of its own above the text and as wide, so it never covers a line.
+    QTRY_VERIFY(widget->mapTo(&window, QPoint(0, widget->height())).y() <= window.currentEditor()->mapTo(&window, QPoint()).y());
+    QCOMPARE(widget->width(), window.m_tabs->width());
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
     QVERIFY(!widget->isVisible());
     window.pdfView()->setFocus();
@@ -2268,9 +2296,7 @@ void Tests::wordWrap()
     for (auto *action : window.actions()) if (action->shortcut() == QKeySequence("Ctrl+J")) logAction = action;
     QVERIFY(logAction);
     auto *log = window.findChild<QTabWidget *>("bottomPanel");
-    QVERIFY(log->isVisible()); // open from the start, showing the empty Problems list
-    logAction->trigger();
-    QVERIFY(!log->isVisible());
+    QVERIFY(!log->isVisible()); // closed until there is something to show
     logAction->trigger();
     QTRY_VERIFY(log && log->isVisible() && log->width() > 0);
     auto *editorTabs = window.findChild<QTabWidget *>("editorTabs");
@@ -2379,6 +2405,7 @@ void Tests::wheelAnimation()
     QTRY_COMPARE_WITH_TIMEOUT(bar->value(), 144, 600);
 }
 
+// A page about as high as the view used to show and hide the scroll bar for ever, leaving it blank.
 void Tests::pageThatJustFits()
 {
     QTemporaryDir dir;
@@ -2573,6 +2600,10 @@ void Tests::quickOpenAndCommands()
     QTest::keyClick(input, Qt::Key_Return);
     QVERIFY(!palette->isVisible());
     QCOMPARE(window.currentEditor()->property("path").toString(), dir.filePath("chapters/one.tex"));
+    QCOMPARE(window.focusWidget(), window.currentEditor()); // ready to type
+    QVERIFY(trigger("Command palette…"));
+    QTest::keyClick(input, Qt::Key_Escape);
+    QCOMPARE(window.focusWidget(), window.currentEditor());
     // Commands come from the menus and run the real action.
     QVERIFY(trigger("Command palette…"));
     QTest::keyClicks(input, "word wrap");
@@ -2626,17 +2657,18 @@ void Tests::selectionBarAndFocusMode()
     Window window;
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    QVERIFY(window.statusBar()->isVisible());
+    auto *footer = window.findChild<QWidget *>("editorFooter"), *header = window.findChild<QWidget *>("editorHeader");
+    QVERIFY(footer->isVisible() && header->isVisible());
     auto toggle = [&]
     {
         for (QAction *action : window.actions()) if (action->text() == "Focus") { action->trigger(); return; }
         QFAIL("no Focus action");
     };
     toggle();
-    QVERIFY(!window.statusBar()->isVisible());
+    QVERIFY(!footer->isVisible() && !header->isVisible());
     QVERIFY(window.currentEditor() == nullptr || window.currentEditor()->isVisible());
     toggle();
-    QVERIFY(window.statusBar()->isVisible());
+    QVERIFY(footer->isVisible() && header->isVisible());
 
     // "Name · Key" tooltips show the key as a chip; Esc leaves focus mode from the editor.
     auto *build = window.findChild<QPushButton *>("editorAction");
@@ -2649,10 +2681,10 @@ void Tests::selectionBarAndFocusMode()
     write(focusDir.filePath("f.tex"), "text\n");
     QVERIFY(window.openSource(focusDir.filePath("f.tex")));
     toggle();
-    QVERIFY(!window.statusBar()->isVisible());
+    QVERIFY(!footer->isVisible() && !header->isVisible());
     window.currentEditor()->setFocus();
     QTest::keyClick(window.currentEditor(), Qt::Key_Escape);
-    QVERIFY(window.statusBar()->isVisible());
+    QVERIFY(footer->isVisible() && header->isVisible());
 }
 
 void Tests::honestEmptyStates()
@@ -2661,16 +2693,16 @@ void Tests::honestEmptyStates()
     window.resize(1200, 800);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    // Before any build the Problems panel promises nothing and shrinks to its tab strip.
+    // Before any build the Problems panel promises nothing and stays out of the way.
     auto *panel = window.findChild<QTabWidget *>("bottomPanel");
     QCOMPARE(window.findChild<QLabel *>("emptyTitle")->text(), QString("No problems yet"));
-    QVERIFY(panel->isVisible() && panel->height() < 80);
-    QTest::mouseClick(panel->tabBar(), Qt::LeftButton, {}, panel->tabBar()->tabRect(0).center());
-    QTRY_VERIFY(panel->height() > 100); // a click on its tab opens it
-    // No PDF: the page counter says so and the zoom controls are off.
+    QVERIFY(!panel->isVisible());
+    window.findChild<QToolButton *>("panelToggle")->click();
+    QTRY_VERIFY(panel->isVisible() && panel->height() > 100);
+    // No PDF: the page counter says so and the zoom controls are off; only Focus stays.
     auto *bar = window.findChild<QWidget *>("pdfBar");
     QVERIFY(bar);
-    for (auto *child : bar->findChildren<QToolButton *>()) QVERIFY(!child->isVisible());
+    for (auto *child : bar->findChildren<QToolButton *>()) QCOMPARE(child->isVisible(), child->objectName() == "focusButton");
     // An empty Untitled tab offers the ways in; typing hides them.
     for (QAction *action : window.actions()) if (action->text() == "New document" && !window.currentEditor()) action->trigger();
     QVERIFY(window.currentEditor());
@@ -2678,6 +2710,30 @@ void Tests::honestEmptyStates()
     QVERIFY(welcome && welcome->isVisible());
     QTest::keyClicks(window.currentEditor(), "x");
     QVERIFY(!welcome->isVisible());
+    // One document has no tab row; the header names it and marks unsaved changes.
+    auto *title = window.findChild<QLabel *>("documentTitle");
+    auto *tabBar = window.m_tabs->tabBar();
+    QVERIFY(!tabBar->isVisible());
+    QCOMPARE(title->text(), QString("Untitled — Edited"));
+    window.newDocument();
+    QVERIFY(tabBar->isVisible());
+    QCOMPARE(title->text(), QString("Untitled"));
+    // More files than fit: a button lists them all.
+    QVERIFY(!window.m_tabList->isVisible());
+    for (int i = 0; i < 12; ++i) window.newDocument();
+    QTRY_VERIFY(window.m_tabList->isVisible());
+    emit window.m_tabList->menu()->aboutToShow();
+    QCOMPARE(window.m_tabList->menu()->actions().size(), 14);
+    QCOMPARE(window.m_tabList->menu()->actions().first()->text(), QString("Untitled — Edited"));
+    window.m_tabList->menu()->actions().first()->trigger();
+    QCOMPARE(window.m_tabs->currentIndex(), 0);
+    while (window.m_tabs->count() > 2) window.closeTab(2);
+    window.m_tabs->setCurrentIndex(1);
+    QTRY_VERIFY(!window.m_tabList->isVisible());
+    // The first tab keeps its unsaved mark, at a size one can see and hit.
+    auto *mark = tabBar->tabButton(0, QTabBar::LeftSide)->findChild<QToolButton *>("tabClose");
+    QVERIFY(mark && mark->isVisible());
+    QTRY_VERIFY(mark->visibleRegion().boundingRect().size() == QSize(20, 20));
 }
 
 void Tests::buildFailureEmptyProblemsState()
@@ -2692,22 +2748,21 @@ void Tests::buildFailureEmptyProblemsState()
     QVERIFY(title && text);
 
     QCOMPARE(title->text(), QString("No problems yet"));
-    QVERIFY(window.m_panelCollapsed);
+    QVERIFY(!window.m_panel->isVisible());
 
-    // Uncollapse the panel
-    window.setPanelCollapsed(false);
-    QVERIFY(!window.m_panelCollapsed);
+    window.showPanel();
+    QVERIFY(window.m_panel->isVisible());
 
     // Build failure with empty problems
     window.setProblems({}, "/fake/dir", false);
     QCOMPARE(title->text(), QString("Build failed"));
     QCOMPARE(text->text(), QString("The build failed without reporting specific file errors. Check the Output tab for details."));
-    QVERIFY(!window.m_panelCollapsed);
+    QVERIFY(window.m_panel->isVisible());
 
     // Build success with empty problems
     window.setProblems({}, "/fake/dir", true);
     QCOMPARE(title->text(), QString("No problems"));
-    QVERIFY(window.m_panelCollapsed);
+    QVERIFY(!window.m_panel->isVisible());
 }
 
 void Tests::panelMaximizeAndRestore()
@@ -2717,6 +2772,7 @@ void Tests::panelMaximizeAndRestore()
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
+    window.showPanel();
     QVERIFY(window.m_tabs->isVisible());
     QVERIFY(window.m_panel->isVisible());
     QVERIFY(window.m_panelMaximize);
@@ -2733,7 +2789,7 @@ void Tests::panelMaximizeAndRestore()
     // Maximize panel
     window.toggleMaximizePanel();
     QVERIFY(!window.m_tabs->isVisible());
-    QVERIFY(!window.m_panelCollapsed);
+    QVERIFY(window.m_panel->isVisible());
     QCOMPARE(window.m_panelMaximize->toolTip(), QString("Restore panel"));
     QVERIFY(window.m_panel->height() > 200);
 
@@ -4219,8 +4275,14 @@ void Tests::pdfFollowsTabDocument()
     QCOMPARE(QFileInfo(window.pdfView()->path()), QFileInfo(pdfA));
     QCOMPARE(loads.size(), 3);
 
-    // A document with no built PDF keeps the previous PDF, and forwardSync refuses to sync against it.
+    // A document of another project with no PDF yet does not stand beside project A's.
+    window.setProblems({{mainA, 1, false, "odd"}}, dirA.path(), true);
     QVERIFY(window.openSource(mainC));
+    QVERIFY(window.pdfView()->path().isEmpty());
+    QCOMPARE(window.m_pageCount->text(), QString("No PDF"));
+    QVERIFY(window.m_problems.isEmpty());
+    // One the user opens stays, and forwardSync refuses to sync against it.
+    window.openPdf(pdfA);
     QCOMPARE(QFileInfo(window.pdfView()->path()), QFileInfo(pdfA));
     window.forwardSync();
     QCOMPARE(window.m_status->text(), QString("Build this document first: the PDF shown belongs to another document."));
@@ -4260,7 +4322,7 @@ void Tests::outputLogPreservesScroll()
     window.resize(900, 600);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    window.setPanelCollapsed(false);
+    window.showPanel();
     window.m_panel->setCurrentWidget(window.m_log);
     QCoreApplication::processEvents();
 
@@ -4304,7 +4366,7 @@ void Tests::panelKeyboardNavigation()
     QVERIFY(editor);
 
     window.setProblems({Problem{path, 4, true, "Undefined control sequence"}}, dir.path(), false);
-    window.setPanelCollapsed(false);
+    window.showPanel();
     window.m_panel->setCurrentWidget(window.m_problemsView);
     QCOMPARE(window.m_problemsView->topLevelItemCount(), 1);
     auto *group = window.m_problemsView->topLevelItem(0);
@@ -4442,30 +4504,27 @@ void Tests::problemsListColumnsAndColors()
     window.m_problemFilter->clear();
 }
 
-void Tests::statusBarProblemCountersVisibleAtStart()
+void Tests::problemCountersShowOnlyProblems()
 {
     Window window;
     window.resize(1000, 600);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
-    QVERIFY(window.m_errorCount->isVisible());
-    QVERIFY(window.m_warningCount->isVisible());
-    QCOMPARE(window.m_errorCount->text(), QString("0"));
-    QCOMPARE(window.m_warningCount->text(), QString("0"));
-    QCOMPARE(window.m_errorCount->toolTip(), QString("Build to check for problems"));
-    QCOMPARE(window.m_warningCount->toolTip(), QString("Build to check for problems"));
-    QVERIFY(!window.m_errorCount->styleSheet().isEmpty());
-    QVERIFY(!window.m_warningCount->styleSheet().isEmpty());
-
-    // After a build, counters switch to normal style and tooltips.
+    QVERIFY(!window.m_errorCount->isVisible() && !window.m_warningCount->isVisible());
+    window.setProblems({{"/fake/dir/a.tex", 1, true, "bad"}, {"/fake/dir/a.tex", 2, false, "odd"}, {"/fake/dir/a.tex", 3, false, "odd"}}, "/fake/dir", false);
+    QVERIFY(window.m_errorCount->isVisible() && window.m_warningCount->isVisible());
+    QCOMPARE(window.m_errorCount->text(), QString("1"));
+    QCOMPARE(window.m_warningCount->text(), QString("2"));
+    window.m_warningCount->click(); // opens the list
+    QVERIFY(window.m_problemsView->isVisible());
+    window.setProblems({}, "/fake/dir", true); // a clean build clears both and puts the list away
+    QVERIFY(!window.m_errorCount->isVisible() && !window.m_warningCount->isVisible());
+    QVERIFY(!window.m_panel->isVisible());
+    // The Agent terminal stays open through a clean build.
+    window.m_panel->setCurrentWidget(window.m_agent);
     window.setProblems({}, "/fake/dir", true);
-    QVERIFY(window.m_errorCount->isVisible());
-    QVERIFY(window.m_warningCount->isVisible());
-    QCOMPARE(window.m_errorCount->toolTip(), QString("Errors · F8"));
-    QCOMPARE(window.m_warningCount->toolTip(), QString("Warnings"));
-    QVERIFY(window.m_errorCount->styleSheet().isEmpty());
-    QVERIFY(window.m_warningCount->styleSheet().isEmpty());
+    QVERIFY(window.m_panel->isVisible());
 }
 
 void Tests::narrowWindowHidesProblemFilter()
@@ -4480,7 +4539,7 @@ void Tests::narrowWindowHidesProblemFilter()
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     window.setProblems({Problem{path, 1, true, "Bad command"}}, dir.path(), false);
-    window.setPanelCollapsed(false);
+    window.showPanel();
     QCoreApplication::processEvents();
 
     auto overlapsTabs = [&]
@@ -4588,7 +4647,7 @@ void Tests::keyboardPdfSourceNavigation()
     QAction *focusToggle = nullptr, *jumpSource = nullptr;
     for (QAction *action : window.actions())
     {
-        if (action->text() == "Focus PDF / editor") focusToggle = action;
+        if (action->text() == "Switch between text and PDF") focusToggle = action;
         if (action->text() == "Jump to source") jumpSource = action;
     }
     QVERIFY(focusToggle && jumpSource);

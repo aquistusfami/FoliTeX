@@ -165,7 +165,7 @@ void Window::showHistory(bool agent)
     auto *view = new QPlainTextEdit;
     view->setReadOnly(true);
     view->setAccessibleName("Changes since checkpoint");
-    view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    view->setFont(monoFont());
     view->setLineWrapMode(QPlainTextEdit::NoWrap);
     layout->addWidget(view);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
@@ -258,11 +258,15 @@ void Window::checkSpelling()
         QStringList suggestions{token};
         for (const auto &option : dictionary.suggest(token.toStdString())) suggestions << QString::fromStdString(option);
         const int revision = editor->document()->revision();
-        bool ok;
-        const QString replacement = QInputDialog::getItem(this, "Check spelling",
-            QString("Line %1 · %2\nChoose or type a correction. Keep the original to ignore this word.").arg(editor->lineNumber()).arg(token),
-            suggestions, 0, true, &ok);
-        if (!ok) return;
+        QInputDialog dialog(this);
+        dialog.setWindowTitle("Check spelling");
+        dialog.setLabelText(QString("Line %1 · %2\nChoose or type a correction. Keep the original to ignore this word.").arg(editor->lineNumber()).arg(token));
+        dialog.setComboBoxItems(suggestions);
+        dialog.setComboBoxEditable(true);
+        dialog.setOkButtonText("Next");
+        dialog.setCancelButtonText("Stop");
+        if (dialog.exec() != QDialog::Accepted) return;
+        const QString replacement = dialog.textValue();
         if (revision != editor->document()->revision()) { keepStatus("Document changed · Run spell check again"); return; }
         if (replacement == token || replacement.isEmpty()) ignored.insert(token);
         else

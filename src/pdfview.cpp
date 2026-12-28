@@ -256,6 +256,18 @@ void PdfView::resetDocument()
     clearSearch();
 }
 
+void PdfView::clear()
+{
+    m_generation = ++m_loadGeneration; // drops a load still on its way
+    m_path.clear();
+    m_error.clear();
+    m_loading = false;
+    m_sizes.clear();
+    m_pages.clear();
+    resetDocument();
+    viewport()->update();
+}
+
 void PdfView::open(const QString &path)
 {
     const bool samePath = path == m_path;
@@ -404,7 +416,7 @@ void PdfView::paintEvent(QPaintEvent *)
     {
         painter.setPen(themeColor("#BEC9C6"));
         painter.drawText(viewport()->rect().adjusted(24, 24, -24, -24), Qt::AlignCenter | Qt::TextWordWrap,
-            !m_error.isEmpty() ? m_error : m_path.isEmpty() ? "The PDF appears here after building.\nF5 to build · F7 to jump to the PDF" : "Opening PDF…");
+            !m_error.isEmpty() ? m_error : m_path.isEmpty() ? "The PDF appears here after building.\nF5 to build · F7 to jump to the PDF · Ctrl+click in it to come back" : "Opening PDF…");
         return;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -495,8 +507,14 @@ void PdfView::paintEvent(QPaintEvent *)
             painter.fillRect(syncMarkRect(onScreen), band);
         }
         painter.restore();
-        painter.setPen(themeColor("#3F4947"));
-        painter.drawRect(onScreen);
+        // A soft shadow around the sheet.
+        painter.save();
+        painter.setClipRegion(QRegion(viewport()->rect()) - onScreen.toAlignedRect());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, lightTheme() ? 3 : 12));
+        for (int i = 1; i <= 9; ++i) painter.drawRoundedRect(QRectF(onScreen).adjusted(-i, -i + 2, i, i + 2), i, i);
+        painter.restore();
     }
     // Slides: render the next and previous page ahead when they fit the cache alongside the current slide.
     // They lie a screen above or below the viewport, so requesting them draws nothing.
@@ -911,6 +929,11 @@ void PdfView::contextMenuEvent(QContextMenuEvent *event)
     QPointF local;
     int page = pageAt(event->pos(), &local);
     QMenu menu(this);
+    if (m_presenting)
+    {
+        menu.addAction("End presentation\tEsc", this, &QWidget::close);
+        menu.addSeparator();
+    }
     auto *jump = menu.addAction("Jump to Source\tCtrl+Click", this, [this, page, local] { requestSource(page, local); });
     jump->setEnabled(page >= 0);
     auto *copy = menu.addAction("Copy", this, &PdfView::copySelection);

@@ -9,6 +9,7 @@
 #include <QFontDatabase>
 #include <QApplication>
 #include <QStringListModel>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QDir>
 #include <QFile>
@@ -480,49 +481,56 @@ void setLightTheme(bool on) { lightFlag() = on; }
 bool lightTheme() { return lightFlag(); }
 
 // Colour tokens. Call sites name a role by a fixed hex key (mostly the historical Material 3 teal
-// dark values); this table resolves it for each theme. Palette after Inkdrop's clean look: cool
-// grey side bar, white editor, slate-blue selection, one blue accent, soft syntax hues.
+// dark values); this table resolves it for each theme. Neutral greys after the clean macOS editors
+// (CotEditor, MarkEdit): white text area between two tinted panes, one blue accent, three syntax hues.
 struct Ink { const char *dark, *light; };
+QFont monoFont(double points)
+{
+    QFont mono;
+    mono.setFamilies({"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Input Mono", "monospace"});
+    mono.setStyleHint(QFont::Monospace);
+    mono.setPointSizeF(points);
+    return mono;
+}
+
 static const QHash<QString, Ink> &inkColors()
 {
     static const QHash<QString, Ink> colors = {
         // UI roles
-        {"#0E1514", {"#1E2127", "#FFFFFF"}}, // base: editor, PDF bar, panels
-        {"#161D1C", {"#252830", "#F5F6F8"}}, // surface: inputs, current line, PDF backdrop
-        {"#121A19", {"#18191E", "#E8EAEE"}}, // side bar
-        {"#1A2120", {"#1A1C21", "#F5F6F8"}}, // window, top bar, status bar
-        {"#1F2624", {"#2C3038", "#E6E9ED"}}, // hover, selected tab
-        {"#252B2A", {"#2A2D34", "#FFFFFF"}}, // menus, popups
-        {"#324B48", {"#34405A", "#D3DCE7"}}, // selected item
-        {"#CCE8E4", {"#E8EBF0", "#1F2328"}}, // text on a selected item
-        {"#3C625E", {"#2F4A78", "#CFE0FB"}}, // text selection
-        {"#3F4947", {"#30343C", "#DFE2E6"}}, // hairlines
-        {"#5D6462", {"#4A4F58", "#C2C6CC"}}, // disabled glyphs
-        {"#899391", {"#6B717B", "#A3A8B0"}}, // outlines, muted glyphs
-        {"#BEC9C6", {"#9198A3", "#6F757E"}}, // secondary text
-        {"#DDE4E2", {"#D9DCE1", "#24282E"}}, // primary text
-        {"#81D5CC", {"#6E9BF5", "#3D7AED"}}, // accent: primary action, focus ring, SyncTeX band
-        {"#77C8C0", {"#86ACF7", "#2F68D6"}}, // accent hover
-        {"#003733", {"#0F1B33", "#FFFFFF"}}, // text on the accent
-        {"#00504B", {"#6E9BF5", "#3D7AED"}}, // checked box
-        {"#FFB4AB", {"#F2777A", "#E5484D"}}, // error
-        {"#CCA700", {"#E8B84A", "#D39A00"}}, // warning
-        {"#3FB950", {"#46C25E", "#2EA043"}}, // clean build
+        {"#0E1514", {"#1C1C1E", "#FFFFFF"}}, // base: editor and its header
+        {"#161D1C", {"#262629", "#F5F5F7"}}, // surface: inputs, PDF backdrop
+        {"#121A19", {"#262629", "#F5F5F7"}}, // side bar
+        {"#1A2120", {"#1C1C1E", "#FFFFFF"}}, // window, menu row
+        {"#1F2624", {"#323236", "#EBEBEE"}}, // hover, capsules, tab track
+        {"#252B2A", {"#2A2A2D", "#FFFFFF"}}, // menus, popups
+        {"#324B48", {"#3E3E43", "#E2E2E6"}}, // selected item
+        {"#CCE8E4", {"#FFFFFF", "#1D1D1F"}}, // text on a selected item
+        {"#3C625E", {"#2F4F7F", "#C7DEFC"}}, // text selection, selected row with the keyboard
+        {"#3F4947", {"#343438", "#E8E8EB"}}, // hairlines, tracks on a tinted pane
+        {"#5D6462", {"#5C5C62", "#BDBDC2"}}, // disabled glyphs
+        {"#899391", {"#8E8E95", "#6C6C72"}}, // quiet text: line numbers, headings of lists
+        {"#BEC9C6", {"#AEAEB5", "#5C5C62"}}, // secondary text, icons
+        {"#DDE4E2", {"#EBEBEE", "#1D1D1F"}}, // primary text
+        {"#5B5B60", {"#5B5B60", "#FFFFFF"}}, // the raised half of a switch: selected tab, Files | Outline
+        {"#38383C", {"#38383C", "#FFFFFF"}}, // capsules on a tinted pane
+        {"#81D5CC", {"#2F8FFF", "#007AFF"}}, // accent: primary action, focus ring, SyncTeX band
+        {"#77C8C0", {"#4C9EFF", "#0068DB"}}, // accent hover
+        {"#003733", {"#FFFFFF", "#FFFFFF"}}, // text on the accent
+        {"#00504B", {"#2F8FFF", "#007AFF"}}, // checked box
+        {"#FFB4AB", {"#FF6961", "#D70015"}}, // error
+        {"#CCA700", {"#F5B83D", "#C27400"}}, // warning
         {"#555555", {"#555555", "#555555"}},
-        // Syntax: soft hues on white, like Inkdrop's Markdown editor
-        {"#7FA8C9", {"#7AA2F7", "#3366CC"}}, // command
-        {"#B294BB", {"#B392F0", "#8250DF"}}, // \begin, \end
-        {"#DCDCAA", {"#F07AA5", "#CF2F6B"}}, // heading argument (bold)
-        {"#7DC4B4", {"#B392F0", "#8250DF"}}, // environment name
-        {"#C9A28A", {"#E0A15E", "#B35900"}}, // label and citation keys
-        {"#A8C98A", {"#7CCB98", "#1F7A4D"}}, // math
-        {"#79BFD6", {"#5CC3D1", "#0F7A8A"}}, // math command
-        {"#CDB483", {"#8A919C", "#8A8F98"}}, // & ~
-        {"#6F9080", {"#6E7681", "#9AA0A8"}}, // comment (italic)
-        {"#C8B466", {"#8A919C", "#8A8F98"}}, {"#B084B0", {"#8A919C", "#8A8F98"}}, {"#6B9DB8", {"#8A919C", "#8A8F98"}}, // braces
-        // File types: one quiet grey, like Inkdrop's line icons
-        {"#8DC149", {"#9198A3", "#6F757E"}}, {"#CBCB41", {"#9198A3", "#6F757E"}}, {"#A074C4", {"#9198A3", "#6F757E"}},
-        {"#CC3E44", {"#9198A3", "#6F757E"}}};
+        // Syntax: commands, names and math each have one hue
+        {"#7FA8C9", {"#D79AC0", "#8A3A6B"}}, // command
+        {"#B294BB", {"#D79AC0", "#8A3A6B"}}, // \begin, \end
+        {"#DCDCAA", {"#D79AC0", "#8A3A6B"}}, // heading argument (bold)
+        {"#7DC4B4", {"#86B6E3", "#2B5F91"}}, // environment name
+        {"#C9A28A", {"#E0A87E", "#8F4A1B"}}, // label and citation keys
+        {"#A8C98A", {"#E0A87E", "#8F4A1B"}}, // math
+        {"#79BFD6", {"#E0A87E", "#8F4A1B"}}, // math command
+        {"#CDB483", {"#AEAEB5", "#5C5C62"}}, // & ~
+        {"#6F9080", {"#8E8E95", "#6C6C72"}}, // comment (italic)
+        {"#C8B466", {"#8E8E95", "#6C6C72"}}, {"#B084B0", {"#8E8E95", "#6C6C72"}}, {"#6B9DB8", {"#8E8E95", "#6C6C72"}}}; // braces
     return colors;
 }
 
@@ -878,10 +886,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     });
     setFrameShape(QFrame::NoFrame);
     document()->setDocumentMargin(8);
-    QFont mono;
-    mono.setFamilies({"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Input Mono", "monospace"});
-    mono.setStyleHint(QFont::Monospace);
-    mono.setPointSizeF(10.5);
+    const QFont mono = monoFont(10.5);
     setFont(mono);
     setTabStopDistance(QFontMetricsF(mono).horizontalAdvance(' ') * 4);
     new LatexHighlighter(document());
@@ -945,7 +950,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
         button->setText(label);
         button->setToolTip(tip);
         button->setAccessibleName(tip);
-        if (QString(label) == "e")
+        if (QString(label) == "e" || QString(label) == "I")
         {
             QFont italic = button->font();
             italic.setItalic(true);
@@ -989,6 +994,8 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     m_completion = new QCompleter(new QStringListModel(this), this);
     m_completion->setWidget(this);
     if (auto *list = qobject_cast<QListView *>(m_completion->popup())) list->setUniformItemSizes(true); // no per-row measuring
+    m_completion->popup()->setObjectName("completion");
+    m_completion->popup()->setItemDelegate(new QStyledItemDelegate(m_completion)); // the default one ignores the style sheet's row height
     m_completion->setCaseSensitivity(Qt::CaseSensitive);
     m_completion->setModelSorting(QCompleter::CaseSensitivelySortedModel);
     m_completion->setCompletionMode(QCompleter::PopupCompletion);
@@ -1114,8 +1121,27 @@ QString Editor::closingFor(const QString &textBefore)
 
 void Editor::closeEnvironment()
 {
-    QString closing = closingFor(toPlainText().left(textCursor().position()));
-    if (!closing.isEmpty()) textCursor().insertText(closing);
+    const QString text = toPlainText();
+    auto cursor = textCursor();
+    const QString closing = closingFor(text.left(cursor.position()));
+    if (closing.isEmpty()) return;
+    // Already closed further on: step past that instead of closing it twice.
+    if (closing != "}")
+    {
+        const QRegularExpression token(R"(%[^\n]*|\\(begin|end)\s*\{)" + QRegularExpression::escape(closing.mid(5, closing.size() - 6)) + "\\}");
+        int depth = 1;
+        for (auto it = token.globalMatch(text, cursor.position()); it.hasNext();)
+        {
+            const auto match = it.next();
+            if (!match.hasCaptured(1)) continue; // a comment
+            depth += match.captured(1) == "begin" ? 1 : -1;
+            if (depth) continue;
+            cursor.setPosition(match.capturedEnd());
+            setTextCursor(cursor);
+            return;
+        }
+    }
+    cursor.insertText(closing);
 }
 
 // shortcut: rescans the whole document after each edit when completion needs it, upgrade to incremental scanning for huge files.
@@ -1256,8 +1282,9 @@ void Editor::updateCompletion(bool request)
     auto *matches = m_completion->completionModel();
     for (int row = 0; row < std::min(matches->rowCount(), 200); ++row)
         width = std::max(width, metrics.horizontalAdvance(matches->index(row, 0).data().toString()));
-    rect.setWidth(width + popup->verticalScrollBar()->sizeHint().width() + 24);
+    rect.setWidth(width + popup->verticalScrollBar()->sizeHint().width() + 36);
     m_completion->complete(rect);
+    popup->resize(popup->width(), popup->height() + 8); // the style sheet's padding, which QCompleter leaves out
     popup->setCurrentIndex(m_completion->completionModel()->index(0, 0));
 }
 
@@ -1380,12 +1407,13 @@ void Editor::keyPressEvent(QKeyEvent *event)
 int Editor::gutterWidth() const
 {
     int digits = std::max(3, int(QString::number(document()->blockCount()).size()));
-    return fontMetrics().horizontalAdvance(QString(digits, '9')) + 22; // fold column, then the numbers
+    return fontMetrics().horizontalAdvance(QString(digits, '9')) + 34; // fold column, the numbers, a gap
 }
 
 void Editor::updateGutterGeometry()
 {
     int width = gutterWidth();
+    m_gutter->setAttribute(Qt::WA_Hover); // repaints for the fold arrows, shown while the pointer is over the gutter
     setViewportMargins(width, 0, 0, 0);
     auto area = contentsRect();
     m_gutter->setGeometry(area.left(), area.top(), width, area.height());
@@ -1602,16 +1630,15 @@ void Editor::paintGutter()
         QRectF rect = layout->blockBoundingRect(block).translated(0, -scroll);
         if (rect.top() > m_gutter->height()) break;
         const bool here = block.blockNumber() == current;
-        if (here) painter.fillRect(QRectF(0, rect.top(), m_gutter->width(), rect.height()), themeColor("#161D1C")); // the current-line band runs through the gutter
         QFont number = font();
-        number.setBold(here);
+        number.setPointSizeF(font().pointSizeF() * 0.86);
         painter.setFont(number);
-        painter.setPen(here ? themeColor("#DDE4E2") : themeColor("#BEC9C6"));
-        painter.drawText(QRectF(0, rect.top(), m_gutter->width() - 6, fontMetrics().lineSpacing()), Qt::AlignRight | Qt::AlignVCenter,
+        painter.setPen(themeColor(here ? "#DDE4E2" : "#899391"));
+        painter.drawText(QRectF(0, rect.top(), m_gutter->width() - 16, fontMetrics().lineSpacing()), Qt::AlignRight | Qt::AlignVCenter,
             QString::number(block.blockNumber() + 1));
-        // Fold column, left of the number: › on folded lines, ⌄ (dim) on lines that start a fold.
+        // Fold column, left of the number: › on folded lines, ⌄ on lines that start a fold while the pointer is here.
         bool folded = isFolded(block.blockNumber());
-        if (!folded && !looksFoldable(block.text())) continue;
+        if (!folded && (!m_gutter->underMouse() || !looksFoldable(block.text()))) continue;
         double size = 3.5, x = 10, y = rect.top() + fontMetrics().lineSpacing() / 2.0;
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
@@ -1642,12 +1669,6 @@ static int matchingBracket(const QTextDocument *document, int position)
 void Editor::updateHighlights()
 {
     QList<QTextEdit::ExtraSelection> selections;
-    QTextEdit::ExtraSelection line;
-    line.format.setBackground(themeColor("#161D1C"));
-    line.format.setProperty(QTextFormat::FullWidthSelection, true);
-    line.cursor = textCursor();
-    line.cursor.clearSelection();
-    selections << line;
     int position = textCursor().position();
     for (int candidate : {position - 1, position})
     {
@@ -1656,7 +1677,7 @@ void Editor::updateHighlights()
         for (int at : {candidate, match})
         {
             QTextEdit::ExtraSelection bracket;
-            bracket.format.setBackground(QColor(0, 100, 0, 110));
+            bracket.format.setBackground(themeColor("#324B48"));
             bracket.cursor = QTextCursor(document());
             bracket.cursor.setPosition(at);
             bracket.cursor.setPosition(at + 1, QTextCursor::KeepAnchor);

@@ -85,6 +85,12 @@ Palette::Palette(QWidget *parent)
     hide();
 }
 
+void Palette::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    if (m_previous) m_previous->setFocus(); // else Qt moves on to whatever comes next, a side bar button
+}
+
 void Palette::paintEvent(QPaintEvent *)
 {
     QPainter(this).fillRect(rect(), QColor(8, 10, 12, 115));
@@ -112,6 +118,7 @@ int Palette::score(const QString &text, const QString &query)
 void Palette::open(const QString &placeholder, const QString &scope, QList<PaletteItem> items)
 {
     m_items = std::move(items);
+    m_previous = window()->focusWidget();
     m_input->setPlaceholderText(placeholder);
     m_scope->setText(scope);
     m_input->clear();

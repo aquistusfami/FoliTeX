@@ -5,6 +5,7 @@ out=portable/FoliTeX
 mkdir -p "$out"
 cp stage/bin/folitex.exe stage/bin/folitex-updater.exe LICENSE "$out/"
 cp -R "$MINGW_PREFIX/share/licenses" "$out/"
+cp src/icons/LICENSE "$out/licenses/framework7-icons.txt"
 pacman -Q | grep '^mingw-w64-clang-x86_64-' > "$out/msys2-packages.txt"
 
 plugins=$(dirname "$(find "$MINGW_PREFIX" -iname qwindows.dll -print -quit)")/..

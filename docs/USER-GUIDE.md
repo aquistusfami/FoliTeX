@@ -9,8 +9,7 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
 
 - Tabs, UTF-8 sources, LaTeX syntax highlighting (keywords, environment names, section
   titles, labels and citations, maths, brackets by nesting depth, verbatim left raw),
-  line numbers, current-line
-  highlight, bracket matching, auto-closing `{}` `[]` `()`, indentation kept on Enter.
+  line numbers, bracket matching, auto-closing `{}` `[]` `()`, indentation kept on Enter.
 - Context-aware completion (Ctrl+Space, or automatically while typing):
   ~300 LaTeX/amsmath commands with snippet placeholders (Tab jumps to the next one),
   environments with automatic `\end{…}`, `\ref` labels and `\cite` keys from the whole
@@ -20,13 +19,13 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
   `.sty` for the rest).
 - Hover a formula (`$…$`, `\[…\]`, `align`, …) or an `\includegraphics` to preview it;
   formulas render in the background with your preamble's math packages and macros.
-- Fold environments and sections from the gutter or with Ctrl+Shift+[ / Ctrl+Shift+].
+- Fold environments and sections from the gutter (the arrows appear under the pointer) or with Ctrl+Shift+[ / Ctrl+Shift+].
 - Settings (Ctrl+,) for the editor font, a light or dark theme, engine and build on save;
   Ctrl+wheel resizes the editor text. File → New from Template starts an article,
   report, beamer deck or letter, or one of your own templates.
 - Word wrap (Alt+Z or right-click → Word Wrap); wrapped lines stay aligned with their
   line's indentation.
-- VS Code-style find and replace over the editor (Ctrl+F, Ctrl+H): match case, whole word,
+- Find and replace in a row above the text (Ctrl+F, Ctrl+H): match case, whole word,
   match counter, Replace All as one undo step.
 - Tab / Shift+Tab indent and outdent the selected lines; TeXstudio's insert shortcuts
   (`\textbf` Ctrl+B, `\emph` Ctrl+Shift+E, `\frac` Alt+Shift+F, …) plus `\underline` Ctrl+U.
@@ -71,20 +70,22 @@ Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Set
 - One-key asynchronous builds through `latexmk` with pdfLaTeX, LuaLaTeX or XeLaTeX;
   `% !TeX root = …` for multi-file projects and `% !TeX program = …` (`TS-program`) to
   select the engine per document; output goes to `.folitex-build/`.
-  Build → Build on Save rebuilds on every Ctrl+S (in a `.bib` or `.sty` it rebuilds the
-  last document); Build → Sync PDF after Build runs forward SyncTeX automatically after each
+  Build → Build on save rebuilds on every Ctrl+S (in a `.bib` or `.sty` it rebuilds the
+  last document); Build → Sync PDF after build runs forward SyncTeX automatically after each
   successful build; Build → Clean auxiliary files clears `.aux`/`.log` in `.folitex-build/`
-  while keeping the PDF; Build → Word Count runs `texcount`.
+  while keeping the PDF; Edit → Word count runs `texcount`.
 - Two-way SyncTeX: F7 jumps from the source to the PDF, Shift+F7 or Ctrl+click in the PDF
   jumps back, and Ctrl+Alt+P switches focus between the editor and the PDF.
 - Problems panel after each build: errors with file and line, LaTeX and package warnings,
   over/underfull boxes. Click one (or F8 / Shift+F8) to jump there; the lines get red or
-  yellow squiggles with the message on hover, and the status bar counts them.
+  yellow squiggles with the message on hover, and the footer counts them.
 - PDF viewer: continuous pages, text search (Ctrl+F in the PDF), select and copy text,
   clickable links, zoom, page jump, automatic reload after each build, right-click menu
   with Jump to Source. On beamer slides Jump to Source lands on the clicked word.
 - Present the PDF full screen (Shift+F5) from the page in view: arrows, Space, clicks or
-  the wheel change slides, Esc ends.
+  the wheel change slides; Esc or right-click → End presentation ends.
+- The bar above the PDF names the file. A document of another project that has no PDF yet
+  shows none, until you build it.
 - Background rendering at the display's native pixel density with a bounded image
   cache; image-heavy pages render in a single Poppler call (≈7× faster than small tiles).
 
@@ -139,7 +140,7 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 ### Workspace and interface
 
 - Open a folder as a workspace (Ctrl+Alt+O) to browse TeX/BibTeX/PDF/image files, with
-  file-type icons and a collapsible root folder. Create, rename (F2), delete (Del, to the
+  file-type icons and a collapsible root folder. **+** creates files and folders. Create, rename (F2), delete (Del, to the
   trash) and copy the path of files and folders, as in VS Code; open tabs follow renames.
 - Outline groups sections, labels, included files and TODOs by source file. Click to jump.
 - Find in Files searches literal text without case sensitivity in the workspace's
@@ -150,7 +151,10 @@ Overlapping replacements stop the session so you can reconcile the copies manual
   document. Rename opens the affected tabs and leaves changes unsaved. Review and
   save each tab, or undo once per tab. F2 in the file tree still renames files.
 - Light and dark themes, a Files / Outline switch and tabs that scroll sideways and
-  name the folder when two files share a name, the bottom panel (Ctrl+J) under the editor.
+  name the folder when two files share a name (a single file has no tab row; the title shows
+  its name and unsaved changes). A button at the end lists all tabs once they no longer fit;
+  right-click a tab to close it or the others, or to copy its path. The bottom panel (Ctrl+J) sits under the editor.
+- Every menu is in the **⋯** button above the editor.
 
 ## Keyboard shortcuts
 
@@ -201,7 +205,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search, Git) / side bar |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
 | Ctrl+L | Ask the coding agent about the selected lines |
-| View → Menu Bar, then Alt | Hide the menu bar; a lone Alt shows it until an item is used |
+| View → Menu bar, or Alt | Show the menus as a row; a lone Alt shows it until an item is used |
 
 In the PDF, drag to select text, double-click to select a word, Ctrl+C to copy and
 click links to follow them. Right-click for Jump to Source, Copy, zoom and Open in
@@ -225,7 +229,7 @@ Known limitations include the following.
 
 ### Updating the Windows portable app
 
-FoliTeX asks GitHub once a day whether a newer stable release exists. The status bar and the
+FoliTeX asks GitHub once a day whether a newer stable release exists. The footer and the
 **Help** menu say so when there is one. **Help → Check for updates daily** turns this off, and
 **Help → Check for updates…** checks at any time. Builds from source have no updater.
 
