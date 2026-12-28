@@ -2312,7 +2312,7 @@ QString Window::renameLabel(const QString &key, const QString &replacement)
     m_tabs->setCurrentWidget(origin);
     for (const auto &change : changes)
     {
-        QTextCursor cursor(change.editor->document());
+        auto cursor = change.editor->textCursor(); // undo returns to where it stands now
         cursor.beginEditBlock();
         for (auto it = change.positions.crbegin(); it != change.positions.crend(); ++it)
         {

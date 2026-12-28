@@ -66,6 +66,7 @@ works), and `\dfrac` moved to Alt+Shift+D.
 - While presenting, a number and Enter go to that slide, and B shows a black screen.
 
 ### Fixed
+- Undo after replacing all, renaming in the project or an edit from a live session going to the top of the text.
 - `\begin{itemize}` typed in full becoming `\begin{iitemize}` on Enter, as with every environment.
 - **Close environment** adding a second `\end` when the environment was already closed.
 - A new file getting its extension twice when you type it with the name. Escape while naming a new

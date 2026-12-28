@@ -1016,7 +1016,7 @@ void Editor::complete(const QString &text)
 {
     auto cursor = textCursor();
     cursor.beginEditBlock(); // one undo gives back what was typed
-    auto step = qScopeGuard([cursor]() mutable { cursor.endEditBlock(); });
+    auto step = qScopeGuard([this, cursor, top = verticalScrollBar()->value()]() mutable { cursor.endEditBlock(); keepView(top); });
     cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, m_completion->completionPrefix().size());
     cursor.removeSelectedText();
     bool closed = document()->characterAt(cursor.position()) == '}';
@@ -1489,11 +1489,12 @@ void Editor::keyPressEvent(QKeyEvent *event)
         }
         m_placeholders.clear();
         m_placeholder = -1;
-        cursor.beginEditBlock();
-        cursor.insertText(insert);
-        setTextCursor(cursor);
-        if (labelled) { cursor.deletePreviousChar(); insertTemplate("[\u2022] \u2022"); }
-        cursor.endEditBlock();
+        asOneEdit([&](QTextCursor &edit)
+        {
+            edit.insertText(insert);
+            setTextCursor(edit);
+            if (labelled) { edit.deletePreviousChar(); insertTemplate("[\u2022] \u2022"); }
+        });
         m_completion->popup()->hide();
         return;
     }
@@ -2544,7 +2545,7 @@ void Editor::undoText()
 {
     m_indentFrom = m_indentTo = -1;
     m_inUndoRedo = true;
-    auto resetGuard = qScopeGuard([this] { m_inUndoRedo = false; });
+    auto resetGuard = qScopeGuard([this, top = verticalScrollBar()->value()] { m_inUndoRedo = false; keepView(top); });
     // Wrap indents may or may not have joined the edit before them, so go by the text: back to where it last differed.
     for (const QString text = toPlainText(); document()->isUndoAvailable();)
     {
@@ -2559,7 +2560,7 @@ void Editor::redoText()
     m_indentFrom = m_indentTo = -1;
     {
         m_inUndoRedo = true;
-        auto resetGuard = qScopeGuard([this] { m_inUndoRedo = false; });
+        auto resetGuard = qScopeGuard([this, top = verticalScrollBar()->value()] { m_inUndoRedo = false; keepView(top); });
         for (const QString text = toPlainText(); document()->isRedoAvailable();)
         {
             redo();
@@ -2649,7 +2650,7 @@ int Editor::replaceAll(const QString &text, const QString &with, QTextDocument::
     if (text.isEmpty()) return 0;
     flags &= ~QTextDocument::FindBackward;
     int count = 0;
-    QTextCursor edit(document());
+    auto edit = textCursor(); // undo returns to where it stands now
     edit.beginEditBlock();
     // After insertText the cursor sits behind the replacement, so it is never searched again.
     for (auto match = document()->find(text, 0, flags); !match.isNull(); match = document()->find(text, match, flags))

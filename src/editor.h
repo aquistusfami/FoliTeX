@@ -1,6 +1,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QTextEdit>
+#include <functional>
 #include <QPropertyAnimation>
 #include <QSyntaxHighlighter>
 #include <QCompleter>
@@ -182,6 +183,8 @@ private:
     bool typeDelimiter(QChar typed);
     bool mathAtCursor() const;
     bool enterBlock();
+    void keepView(int top);
+    void asOneEdit(const std::function<void(QTextCursor &)> &edit);
     bool nextRow();
     bool jumpCell(int step);
     struct Item;

@@ -1101,39 +1101,56 @@ void Tests::listsAndUndo()
     QVERIFY(QTest::qWaitForWindowExposed(&editor));
     auto *completer = editor.findChild<QCompleter *>();
     const auto now = [&] { return editor.toPlainText().insert(editor.textCursor().position(), '|'); };
+    // Every action runs three times: at the end of a long text, wrapped and not, where the view must stay, and on its own.
+    const bool wrap = editor.lineWrapMode() != QTextEdit::NoWrap;
+    QString above, filler;
+    for (int i = 0; i < 80; ++i) filler += QString("Paragraph %1 is long enough to take more than one line when the text is wrapped.\n").arg(i);
+    const auto start = [&](int pass) { above = pass ? filler : QString(); editor.setWordWrap(pass ? pass == 1 : wrap); };
     // Runs an action from a text with | as the cursor, then undoes and redoes it.
     const auto check = [&](const char *name, const QString &from, const QString &to, auto action, int steps = 1)
     {
         QTest::keyClick(&editor, Qt::Key_Escape);
         completer->popup()->hide();
-        editor.setPlainText(QString(from).remove('|'));
+        editor.setPlainText(above + QString(from).remove('|'));
         auto cursor = editor.textCursor();
-        cursor.setPosition(int(from.indexOf('|')));
-        const int other = int(from.lastIndexOf('|')) - 1; // a second | is the other end of a selection
+        cursor.setPosition(int(above.size() + from.indexOf('|')));
+        const int other = int(above.size() + from.lastIndexOf('|')) - 1; // a second | is the other end of a selection
         if (from.count('|') == 2) cursor.setPosition(other, QTextCursor::KeepAnchor);
         editor.setTextCursor(cursor);
+        QCoreApplication::processEvents(); // the whole text gets its layout
+        editor.ensureCursorVisible();
+        const auto body = [&] { return editor.toPlainText().mid(above.size()); };
+        const int top = editor.verticalScrollBar()->value();
+        const auto moved = [&]
+        {
+            const bool shown = editor.viewport()->rect().intersects(editor.cursorRect());
+            return !shown || std::abs(editor.verticalScrollBar()->value() - top) > editor.viewport()->height();
+        };
         action();
         completer->popup()->hide();
         QCoreApplication::processEvents(); // the wrap indents settle
         completer->popup()->hide();
-        const QString done = to.contains('|') ? now() : editor.toPlainText();
+        const QString done = to.contains('|') ? now().mid(above.size()) : body();
         if (done != to) return QString("%1: gave\n%2\nnot\n%3").arg(name, done, to);
-        const QString text = editor.toPlainText(), before = QString(from).remove('|');
+        if (moved()) return QString("%1: the view jumped from %2 to %3").arg(name).arg(top).arg(editor.verticalScrollBar()->value());
+        const QString text = body(), before = QString(from).remove('|');
         for (int round = 0; round < 2 && steps; ++round)
         {
             for (int i = 0; i < steps; ++i) editor.undoText();
             QCoreApplication::processEvents();
-            if (editor.toPlainText() != before) return QString("%1: undo %2 gave\n%3").arg(name).arg(round).arg(editor.toPlainText());
-            const int at = editor.textCursor().blockNumber(), was = int(before.left(from.indexOf('|')).count('\n'));
+            if (body() != before) return QString("%1: undo %2 gave\n%3").arg(name).arg(round).arg(body());
+            if (moved()) return QString("%1: the view jumped on undo from %2 to %3").arg(name).arg(top).arg(editor.verticalScrollBar()->value());
+            const int at = editor.textCursor().blockNumber() - int(above.count('\n')), was = int(before.left(from.indexOf('|')).count('\n'));
             if (std::abs(at - was) > int(before.count('\n', Qt::CaseSensitive)) / 2 + 1) return QString("%1: undo left the cursor on line %2").arg(name).arg(at);
             for (int i = 0; i < steps; ++i) editor.redoText();
             QCoreApplication::processEvents();
-            if (editor.toPlainText() != text) return QString("%1: redo %2 gave\n%3").arg(name).arg(round).arg(editor.toPlainText());
+            if (body() != text) return QString("%1: redo %2 gave\n%3").arg(name).arg(round).arg(body());
+            if (moved()) return QString("%1: the view jumped on redo from %2 to %3").arg(name).arg(top).arg(editor.verticalScrollBar()->value());
         }
         return QString();
     };
     QStringList wrong;
-#define ROUND(...) if (const QString fault = check(__VA_ARGS__); !fault.isEmpty()) wrong << fault
+#define ROUND(...) for (int pass : {2, 1, 0}) if (const QString fault = (start(pass), check(__VA_ARGS__)); !fault.isEmpty()) wrong << fault
     const auto key = [&](Qt::Key k, Qt::KeyboardModifiers m = {}) { return [&editor, k, m] { QTest::keyClick(&editor, k, m); }; };
     const auto type = [&](const QString &text) { return [&editor, text] { QTest::keyClicks(&editor, text); }; };
     const auto tab = key(Qt::Key_Tab), back = key(Qt::Key_Backtab), next = key(Qt::Key_Return, Qt::ShiftModifier), enter = key(Qt::Key_Return);
