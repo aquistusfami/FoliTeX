@@ -77,7 +77,7 @@ quick open, back/forward), and nothing that requires an account or network.
   measured `bin/texlite` build against a TeXstudio baseline. They apply to that binary only; later UI
   changes are not re-measured.
 - `docs/VALIDATION.md`, `docs/validation/`: test logs; `docs/REA-ANALYSIS.md`: the TeXstudio analysis.
-- `docs/screenshot.png`: README screenshot (0.5 era UI, outdated).
+- `docs/screenshot.png`: README screenshot.
 - Interface reference: the approved interactive mock at https://claude.ai/artifact/W5CdsVe27dkxzyMvf929xg.
 - Absent, and not to be invented: user counts, testimonials, adoption figures, Windows/macOS
   builds, and performance numbers for builds that were not measured.
