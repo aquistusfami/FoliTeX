@@ -1634,12 +1634,22 @@ Window::Window() : m_runner(this)
     m_rootButton->setCheckable(true);
     m_rootButton->setChecked(true);
     m_rootButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_rootButton->setIconSize(QSize(10, 10));
-    m_rootButton->setIcon(QIcon(iconPixmap("chevron_down", "#899391")));
+    // The arrow stands above the arrows of the folders and the name above their icons.
+    m_rootButton->setIconSize(QSize(20, 12));
+    const auto rootArrow = [this](bool open)
+    {
+        const QPixmap arrow = iconPixmap(open ? "chevron_down" : "chevron_right", "#899391", 12);
+        QPixmap wide(QSize(20, 12) * arrow.devicePixelRatio());
+        wide.setDevicePixelRatio(arrow.devicePixelRatio());
+        wide.fill(Qt::transparent);
+        QPainter(&wide).drawPixmap(4, 0, arrow);
+        m_rootButton->setIcon(QIcon(wide));
+    };
+    rootArrow(true);
     connect(m_rootButton, &QToolButton::toggled, m_files, &QWidget::setVisible);
-    connect(m_rootButton, &QToolButton::toggled, this, [this](bool open) { m_rootButton->setIcon(QIcon(iconPixmap(open ? "chevron_down" : "chevron_right", "#899391"))); });
+    connect(m_rootButton, &QToolButton::toggled, this, rootArrow);
     auto *rootRow = new QHBoxLayout;
-    rootRow->setContentsMargins(10, 2, 10, 2);
+    rootRow->setContentsMargins(6, 2, 10, 2);
     rootRow->setSpacing(0);
     auto *addButton = new QToolButton;
     setGlyph(addButton, "plus");

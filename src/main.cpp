@@ -229,7 +229,7 @@ int main(int argc, char **argv)
         QLabel#formHint { color:#899391; font-size:12px; }
         QMenu::separator { height:1px; background:#3F4947; margin:4px 0; }
         QToolTip { background:#252B2A; color:#DDE4E2; border:1px solid #3F4947; }
-        QToolButton#rootButton { color:#899391; font-size:11px; font-weight:600; padding:4px 6px; }
+        QToolButton#rootButton { color:#899391; font-size:11px; font-weight:600; padding:4px 6px 4px 0; }
         QToolButton#rootButton:hover { background:transparent; color:#BEC9C6; }
         QToolButton#explorerAdd { padding:3px; }
 )"));
