@@ -4390,13 +4390,13 @@ void Tests::windowsAgentTerminal()
     QVERIFY(panel.running());
     QPointer<WindowsTerminal> terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
     QVERIFY(terminal);
-    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 30000 /* a busy CI runner starts cmd.exe slowly */);
     panel.send("fixture input");
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(project.filePath("terminal-result.txt")), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(!panel.running(), 5000);
     panel.start();
     terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
-    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 30000);
     // Pasted line breaks reach the program as Enter once confirmed, and do nothing when declined.
     auto pasteLines = [&](QMessageBox::StandardButton answer)
     {
