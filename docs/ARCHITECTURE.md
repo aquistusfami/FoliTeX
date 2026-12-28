@@ -94,7 +94,7 @@ and `zotero.cpp` hold further `Window` methods.
 - The side bar (Files, Outline), the header and footer of the editor column and the PDF bar are
   plain widgets; colours and metrics come from the application style sheet in `main.cpp`.
   Icons are Framework7 SVGs in `src/icons`, coloured and drawn by `iconPixmap()`; the menus are
-  built once and shared by the ⋯ button and the optional menu row.
+  built once and shared by the menu row and the ⋯ button that replaces it when the row is off.
 - `AgentPanel` (`src/agent.*`, the Agent tab of the bottom panel) finds known agent CLIs on
   `PATH` (plus `~/.local/bin` and similar, which a desktop launcher may lack) and runs the
   chosen one in the workspace, or the root file's folder. With `qtermwidget6` found at

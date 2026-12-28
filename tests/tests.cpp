@@ -2130,9 +2130,9 @@ void Tests::menuBarToggle()
     QVERIFY(button && button->isVisible());
     QCOMPARE(button->menu()->actions(), menuBar->actions());
     toggle->trigger();
-    QVERIFY(window.menuBarShown() && menuBar->isVisible());
+    QVERIFY(window.menuBarShown() && menuBar->isVisible() && !button->isVisible());
     toggle->trigger();
-    QVERIFY(!window.menuBarShown() && !menuBar->isVisible());
+    QVERIFY(!window.menuBarShown() && !menuBar->isVisible() && button->isVisible());
     auto *editor = window.currentEditor();
     editor->setFocus();
     // A lone Alt reveals the hidden menu bar, a second one hides it again.
@@ -2160,6 +2160,16 @@ void Tests::menuBarToggle()
     QVERIFY(!menuBar->isVisible());
     window.setMenuBarShown(true);
     QVERIFY(menuBar->isVisible() && toggle->isChecked());
+    // Focus hides the row too; there a lone Alt shows it until used.
+    window.toggleZen();
+    QVERIFY(!menuBar->isVisible());
+    QTest::keyPress(editor, Qt::Key_Alt);
+    QTest::keyRelease(editor, Qt::Key_Alt);
+    QVERIFY(menuBar->isVisible());
+    emit menuBar->triggered(toggle);
+    QVERIFY(!menuBar->isVisible());
+    window.toggleZen();
+    QVERIFY(menuBar->isVisible());
 }
 
 void Tests::packageCompletion()

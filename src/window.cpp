@@ -641,7 +641,7 @@ Window::Window() : m_runner(this)
     m_topBar->setObjectName("topBar");
     m_topBar->setAttribute(Qt::WA_StyledBackground);
     auto *bar = new QHBoxLayout(m_topBar);
-    bar->setContentsMargins(8, 2, 8, 0);
+    bar->setContentsMargins(4, 3, 8, 3); // the first name starts where the side bar's rows do
     auto *menuBar = new QMenuBar;
     m_menuBar = menuBar;
     menuBar->setNativeMenuBar(false);
@@ -991,13 +991,13 @@ Window::Window() : m_runner(this)
     m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
     m_selectionBarAction->setCheckable(true);
     m_selectionBarAction->setChecked(Editor::selectionBarEnabled);
-    // The menus live in the ⋯ button. The classic row is an option; hidden, a lone Alt shows it until used.
+    // The menus are a row at the top, or the ⋯ button when that row is off; hidden, a lone Alt shows it until used.
     m_menuBarAction = add("Menu bar", QKeySequence(), [this](bool on) { setMenuBarShown(on); });
     m_menuBarAction->setCheckable(true);
     // Choosing an item hides a revealed menu bar again; a keyboard shortcut (Ctrl+S) is not a choice.
     connect(menuBar, &QMenuBar::triggered, this, [this]
     {
-        if (!m_menuBarShown && !m_viaShortcut) m_topBar->hide();
+        if (menusTucked() && !m_viaShortcut) m_topBar->hide();
         m_viaShortcut = false;
     });
     menu->addSeparator();
@@ -1487,19 +1487,19 @@ Window::Window() : m_runner(this)
     m_title = new ElidedLabel;
     m_title->setObjectName("documentTitle");
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *menuButton = new QToolButton;
-    setGlyph(menuButton, "ellipsis", 18);
-    menuButton->setObjectName("menuButton");
-    menuButton->setToolTip("Menu");
-    menuButton->setAccessibleName("Menu");
-    menuButton->setPopupMode(QToolButton::InstantPopup);
-    auto *allMenus = new QMenu(menuButton);
+    m_menuButton = new QToolButton;
+    setGlyph(m_menuButton, "ellipsis", 18);
+    m_menuButton->setObjectName("menuButton");
+    m_menuButton->setToolTip("Menu");
+    m_menuButton->setAccessibleName("Menu");
+    m_menuButton->setPopupMode(QToolButton::InstantPopup);
+    auto *allMenus = new QMenu(m_menuButton);
     allMenus->addActions(menuBar->actions());
-    menuButton->setMenu(allMenus);
+    m_menuButton->setMenu(allMenus);
     for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
     headerLine->addSpacing(4);
     headerLine->addWidget(m_title, 1);
-    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}), m_build, menuButton}) headerLine->addWidget(widget);
+    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}), m_build, m_menuButton}) headerLine->addWidget(widget);
     m_footer = new QWidget;
     m_footer->setObjectName("editorFooter");
     m_footer->setAttribute(Qt::WA_StyledBackground);
@@ -3749,6 +3749,7 @@ void Window::setMenuBarShown(bool on)
 {
     m_menuBarShown = on;
     m_topBar->setVisible(on);
+    m_menuButton->setVisible(!on); // the same menus twice is clutter
     m_menuBarAction->setChecked(on);
 }
 
@@ -3853,7 +3854,7 @@ bool Window::eventFilter(QObject *object, QEvent *event)
     else if (event->type() == QEvent::KeyRelease && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt && m_altAlone)
     {
         m_altAlone = false;
-        if (!m_menuBarShown) m_topBar->setVisible(!m_topBar->isVisible());
+        if (menusTucked()) m_topBar->setVisible(!m_topBar->isVisible());
     }
     // Let the embedded Agent terminal receive Ctrl/Alt control chords instead of window shortcuts.
     if (event->type() == QEvent::ShortcutOverride && object->isWidgetType())

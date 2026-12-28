@@ -108,7 +108,7 @@ int main(int argc, char **argv)
         QToolButton::menu-indicator { image:none; width:0; }
         QTabWidget::pane { border:0; }
         QTabBar { background:#0E1514; }
-        QWidget#topBar { background:#1A2120; }
+        QWidget#topBar { background:#161D1C; }
         QSplitter::handle:horizontal { background:transparent; }
         QSplitter::handle:vertical { background:#3F4947; }
         QWidget#capsule { background:#1F2624; border-radius:15px; }
@@ -214,8 +214,8 @@ int main(int argc, char **argv)
         QScrollBar::handle:horizontal:hover { background:rgba(128, 128, 128, 0.6); }
         QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; }
         QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }
-        QMenuBar { background:transparent; spacing:0; }
-        QMenuBar::item { background:transparent; padding:4px 8px; border-radius:4px; color:#BEC9C6; }
+        QMenuBar { background:transparent; spacing:0; font-size:13px; }
+        QMenuBar::item { background:transparent; padding:4px 9px; border-radius:6px; color:#BEC9C6; }
         QMenuBar::item:selected, QMenuBar::item:pressed { background:#1F2624; }
         QDialogButtonBox { dialogbuttonbox-buttons-have-icons:0; }
         QMenu { background:#252B2A; color:#DDE4E2; border:1px solid #3F4947; border-radius:10px; padding:5px; }
@@ -256,7 +256,7 @@ int main(int argc, char **argv)
     Window window;
     window.openWorkspace(QSettings().value("workspace").toString());
     window.setWordWrap(QSettings().value("wordWrap", false).toBool());
-    window.setMenuBarShown(QSettings().value("menuRow", false).toBool()); // a new name: every earlier version saved "shown"
+    window.setMenuBarShown(QSettings().value("menusShown", true).toBool()); // a new name: 0.12.0 saved "hidden" for everyone
     window.setDarkPdf(QSettings().value("darkPdf", false).toBool());
     window.setBuildOnSave(QSettings().value("buildOnSave", false).toBool());
     window.setSyncAfterBuild(QSettings().value("syncAfterBuild", false).toBool());
@@ -268,7 +268,7 @@ int main(int argc, char **argv)
     QObject::connect(&app, &QApplication::aboutToQuit, [&window]
     {
         QSettings().setValue("wordWrap", window.wordWrap());
-        QSettings().setValue("menuRow", window.menuBarShown());
+        QSettings().setValue("menusShown", window.menuBarShown());
         QSettings().setValue("buildOnSave", window.buildOnSave());
         QSettings().setValue("syncAfterBuild", window.syncAfterBuild());
         QSettings().setValue("selectionBar", window.selectionBar());
