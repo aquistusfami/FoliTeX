@@ -67,7 +67,7 @@
 - The PDF page box takes the whole number: type it and press Enter, or Escape to stay.
 - The second half of a double-click on Present no longer skips a slide.
 
-## 0.11.0 — 2026-12-27
+## 0.11.0 — 2026-12-28
 
 The Windows build gets an embedded agent terminal and can update itself.
 
