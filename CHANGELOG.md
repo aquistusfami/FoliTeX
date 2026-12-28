@@ -25,7 +25,7 @@
 - Fix a new file getting its extension twice when you type it with the name.
 - Fix the keyboard focus after closing the command palette or quick open: it returns to the text.
 
-## 0.11.0 — 2026-12-27
+## 0.11.0 — 2026-12-28
 
 The Windows build gets an embedded agent terminal and can update itself.
 
