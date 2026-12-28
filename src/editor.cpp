@@ -2374,8 +2374,12 @@ void Editor::undoText()
     m_indentFrom = m_indentTo = -1;
     m_inUndoRedo = true;
     auto resetGuard = qScopeGuard([this] { m_inUndoRedo = false; });
-    while (document()->isUndoAvailable() && m_formatUndoSteps.contains(document()->availableUndoSteps())) undo();
-    if (document()->isUndoAvailable()) undo();
+    // Wrap indents may or may not have joined the edit before them, so go by the text: back to where it last differed.
+    for (const QString text = toPlainText(); document()->isUndoAvailable();)
+    {
+        undo();
+        if (toPlainText() != text) break;
+    }
     m_undoSteps = document()->availableUndoSteps();
 }
 
@@ -2385,10 +2389,17 @@ void Editor::redoText()
     {
         m_inUndoRedo = true;
         auto resetGuard = qScopeGuard([this] { m_inUndoRedo = false; });
-        while (document()->isRedoAvailable() && m_formatUndoSteps.contains(document()->availableUndoSteps() + 1)) redo();
-        if (document()->isRedoAvailable()) redo();
+        for (const QString text = toPlainText(); document()->isRedoAvailable();)
+        {
+            redo();
+            if (toPlainText() != text) break;
+        }
         // Then the format steps recorded right after that text change; stop before the next one.
-        while (document()->isRedoAvailable() && m_formatUndoSteps.contains(document()->availableUndoSteps() + 1)) redo();
+        for (const QString text = toPlainText(); document()->isRedoAvailable() && m_formatUndoSteps.contains(document()->availableUndoSteps() + 1);)
+        {
+            redo();
+            if (toPlainText() != text) { undo(); break; }
+        }
         m_undoSteps = document()->availableUndoSteps();
     }
     if (m_wrapIndentStale && !document()->isRedoAvailable())
