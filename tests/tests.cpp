@@ -951,6 +951,11 @@ void Tests::typingAids()
     QCOMPARE(now(), "  \\begin{enumerate}[a)]\n      \\item |\n  \\end{enumerate}");
     set("\\begin{quote}|\nx\n\\end{quote}"); key(Qt::Key_Return); QCOMPARE(now(), "\\begin{quote}\n|\nx\n\\end{quote}");
 
+    // Typed in full, the closing brace ends the suggestions: Enter used to accept one and write iitemize.
+    set("|"); QTest::keyClicks(&editor, "\\begin{itemize"); QVERIFY(completer->popup()->isVisible());
+    QTest::keyClicks(&editor, "}"); QVERIFY(!completer->popup()->isVisible());
+    key(Qt::Key_Return); QCOMPARE(now(), "\\begin{itemize}\n    \\item |\n\\end{itemize}");
+
     // Suggestions keep out of the way of Shift, the arrows and Enter once a command is complete.
     set("\\hline|"); key(Qt::Key_Shift); key(Qt::Key_Left); QVERIFY(!completer->popup()->isVisible());
     set("|"); QTest::keyClicks(&editor, "\\hline"); QVERIFY(completer->popup()->isVisible());
