@@ -35,7 +35,11 @@ int main(int argc, char **argv)
     app.setOrganizationName("Folitex");
     // Wayland app_id must match folitex.desktop so launchers and docks show the right icon.
     app.setDesktopFileName("folitex");
+#ifdef Q_OS_WIN
+    app.setWindowIcon(QIcon(":/folitex.ico"));
+#else
     app.setWindowIcon(QIcon(":/folitex.svg"));
+#endif
     // Fusion without underlined menu mnemonics (File, Edit…); Alt+F and friends still work.
     struct Style : QProxyStyle
     {
@@ -256,7 +260,9 @@ int main(int argc, char **argv)
     Window window;
     window.openWorkspace(QSettings().value("workspace").toString());
     window.setWordWrap(QSettings().value("wordWrap", false).toBool());
+#ifndef Q_OS_WIN
     window.setMenuBarShown(QSettings().value("menusShown", true).toBool()); // a new name: 0.12.0 saved "hidden" for everyone
+#endif
     window.setDarkPdf(QSettings().value("darkPdf", false).toBool());
     window.setBuildOnSave(QSettings().value("buildOnSave", false).toBool());
     window.setSyncAfterBuild(QSettings().value("syncAfterBuild", false).toBool());
@@ -268,7 +274,9 @@ int main(int argc, char **argv)
     QObject::connect(&app, &QApplication::aboutToQuit, [&window]
     {
         QSettings().setValue("wordWrap", window.wordWrap());
+#ifndef Q_OS_WIN
         QSettings().setValue("menusShown", window.menuBarShown());
+#endif
         QSettings().setValue("buildOnSave", window.buildOnSave());
         QSettings().setValue("syncAfterBuild", window.syncAfterBuild());
         QSettings().setValue("selectionBar", window.selectionBar());

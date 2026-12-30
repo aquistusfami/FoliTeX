@@ -2123,6 +2123,65 @@ void Tests::menuBarToggle()
     auto *menuBar = window.findChild<QMenuBar *>();
     QAction *toggle = nullptr;
     for (auto *action : window.actions()) if (action->text() == "Menu bar") toggle = action;
+#ifdef Q_OS_WIN
+    auto *build = window.findChild<QPushButton *>("editorAction");
+    auto *topBar = window.findChild<QWidget *>("topBar");
+    QVERIFY(menuBar && topBar && build && toggle && toggle->isCheckable() && toggle->isChecked());
+    QVERIFY(window.menuBarShown() && menuBar->isVisible());
+    QCOMPARE(menuBar->parentWidget(), topBar);
+    QCOMPARE(topBar->parentWidget(), window.centralWidget());
+    QCOMPARE(topBar->geometry().top(), 0);
+    QCOMPARE(topBar->width(), window.centralWidget()->width());
+    QVERIFY(topBar->mapTo(&window, QPoint(0, topBar->height())).y() <= build->mapTo(&window, QPoint()).y());
+    QVERIFY(!window.findChild<QToolButton *>("menuButton"));
+    const QIcon icon(":/folitex.ico");
+    QVERIFY(icon.availableSizes().contains(QSize(16, 16)));
+    QVERIFY(!icon.pixmap(32, 32).isNull());
+
+    auto *editor = window.currentEditor();
+    editor->setFocus();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    auto *nativeWindow = window.windowHandle();
+    const auto pressAlt = [nativeWindow] { QTest::keyClick(nativeWindow, Qt::Key_Alt); };
+    pressAlt();
+    QVERIFY(!window.menuBarShown() && !menuBar->isVisible() && build->isVisible() && !toggle->isChecked());
+    const bool wrap = window.wordWrap();
+    QTest::keyClick(nativeWindow, Qt::Key_Z, Qt::AltModifier);
+    QCOMPARE(window.wordWrap(), !wrap);
+    QVERIFY(!menuBar->isVisible());
+    QTest::keyClick(nativeWindow, Qt::Key_Alt, Qt::ShiftModifier);
+    QTest::keyClick(nativeWindow, Qt::Key_Alt, Qt::ControlModifier);
+    QVERIFY(!menuBar->isVisible());
+    pressAlt();
+    QVERIFY(window.menuBarShown() && menuBar->isVisible() && toggle->isChecked());
+    emit menuBar->triggered(toggle);
+    QVERIFY(menuBar->isVisible());
+    toggle->trigger();
+    QVERIFY(!window.menuBarShown() && !menuBar->isVisible());
+
+    // In Focus, reveal only a temporary menu, then restore the normal toolbar state.
+    window.toggleZen();
+    QVERIFY(!menuBar->isVisible() && !build->isVisible());
+    pressAlt();
+    QVERIFY(menuBar->isVisible() && !build->isVisible());
+    pressAlt();
+    QVERIFY(!menuBar->isVisible() && !build->isVisible());
+    pressAlt();
+    QVERIFY(menuBar->isVisible());
+    emit menuBar->triggered(toggle);
+    QVERIFY(!menuBar->isVisible());
+    pressAlt();
+    QVERIFY(menuBar->isVisible());
+    window.toggleZen();
+    QVERIFY(!window.menuBarShown() && !menuBar->isVisible() && build->isVisible() && !toggle->isChecked());
+    QCOMPARE(menuBar->parentWidget(), topBar);
+    pressAlt();
+    QVERIFY(menuBar->isVisible());
+    window.toggleZen();
+    window.toggleZen();
+    QVERIFY(menuBar->isVisible() && toggle->isChecked());
+    QCOMPARE(menuBar->parentWidget(), topBar);
+#else
     QVERIFY(menuBar && toggle && toggle->isCheckable() && !toggle->isChecked());
     QVERIFY(!window.menuBarShown() && !menuBar->isVisible());
     // The menu button offers the same menus.
@@ -2170,6 +2229,7 @@ void Tests::menuBarToggle()
     QVERIFY(!menuBar->isVisible());
     window.toggleZen();
     QVERIFY(menuBar->isVisible());
+#endif
 }
 
 void Tests::packageCompletion()

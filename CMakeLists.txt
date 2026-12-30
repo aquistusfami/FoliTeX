@@ -50,6 +50,7 @@ if(WIN32)
     install(TARGETS folitex-updater RUNTIME DESTINATION bin)
     enable_language(RC)
     configure_file(packaging/windows/folitex.rc.in folitex.rc @ONLY)
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/folitex.rc" APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/folitex.ico")
     target_sources(folitex PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/folitex.rc")
 endif()
 set_target_properties(folitex PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME FoliTeX

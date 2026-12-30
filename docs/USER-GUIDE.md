@@ -1,7 +1,7 @@
 # User guide
 
 Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Settings
-(workspace folder, open files, recent files, font, theme, engine, word wrap, menu bar, build on save) are stored in `~/.config/Folitex/`.
+(workspace folder, open files, recent files, font, theme, engine, word wrap, build on save) are stored in `~/.config/Folitex/` on Linux.
 
 ## Features
 
@@ -173,7 +173,10 @@ Overlapping replacements stop the session so you can reconcile the copies manual
   name the folder when two files share a name (a single file has no tab row; the title shows
   its name and unsaved changes). A button at the end lists all tabs once they no longer fit;
   right-click a tab to close it or the others, or to copy its path. The bottom panel (Ctrl+J) sits under the editor.
-- The menus are the row at the top. View → Menu bar turns it off; they are then in the **⋯** button above the editor.
+- On Windows, the menu row appears directly below the window title bar at startup. Press Alt on its own
+  to hide or show them for the current session. While in Focus, Alt reveals just the menus.
+- On other platforms, the menus are the row at the top. View → Menu bar turns it off;
+  the **⋯** button above the editor opens the menus while the row is hidden.
 
 ## Keyboard shortcuts
 
@@ -228,7 +231,7 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search, Git) / side bar |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
 | Ctrl+L | Ask the coding agent about the selected lines |
-| View → Menu bar, or Alt | Show or hide the menu row; while it is hidden, a lone Alt shows it until an item is used |
+| View → Menu bar, or Alt | Windows: hide or show the menus for this session. Elsewhere, a lone Alt temporarily shows a hidden menu row. |
 
 In the PDF, drag to select text, double-click to select a word, Ctrl+C to copy and
 click links to follow them. Right-click for Jump to source, Copy, Back, zoom and Open in
