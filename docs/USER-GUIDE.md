@@ -2,6 +2,7 @@
 
 Open a `.tex` file, press **F5** to build, and the PDF appears on the right. Settings
 (workspace folder, open files, recent files, font, theme, engine, word wrap, build on save) are stored in `~/.config/Folitex/` on Linux.
+FoliTeX remembers menu bar visibility on Linux and macOS.
 
 ## Features
 

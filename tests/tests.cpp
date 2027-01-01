@@ -45,6 +45,10 @@
 #include <QStringListModel>
 #include <QTreeWidget>
 #include <QLineEdit>
+#ifdef Q_OS_WIN
+#include "folitexstyle.h"
+#include <QStyleFactory>
+#endif
 #include <QFileSystemModel>
 #include <QClipboard>
 #include <QFontDatabase>
@@ -2117,10 +2121,17 @@ void Tests::buildProblems()
 
 void Tests::menuBarToggle()
 {
+#ifdef Q_OS_WIN
+    FoliTeXStyle style(QStyleFactory::create("Fusion"));
+#endif
     Window window;
+    auto *menuBar = window.findChild<QMenuBar *>();
+#ifdef Q_OS_WIN
+    QVERIFY(menuBar);
+    menuBar->setStyle(&style);
+#endif
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    auto *menuBar = window.findChild<QMenuBar *>();
     QAction *toggle = nullptr;
     for (auto *action : window.actions()) if (action->text() == "Menu bar") toggle = action;
 #ifdef Q_OS_WIN
@@ -2145,6 +2156,9 @@ void Tests::menuBarToggle()
     const auto pressAlt = [nativeWindow] { QTest::keyClick(nativeWindow, Qt::Key_Alt); };
     pressAlt();
     QVERIFY(!window.menuBarShown() && !menuBar->isVisible() && build->isVisible() && !toggle->isChecked());
+    QCOMPARE(QApplication::focusWidget(), editor);
+    QTest::keyClick(nativeWindow, 'a');
+    QVERIFY(editor->toPlainText().contains("a"));
     const bool wrap = window.wordWrap();
     QTest::keyClick(nativeWindow, Qt::Key_Z, Qt::AltModifier);
     QCOMPARE(window.wordWrap(), !wrap);
@@ -2154,6 +2168,43 @@ void Tests::menuBarToggle()
     QVERIFY(!menuBar->isVisible());
     pressAlt();
     QVERIFY(window.menuBarShown() && menuBar->isVisible() && toggle->isChecked());
+    QTest::keyClick(nativeWindow, Qt::Key_F, Qt::ControlModifier);
+    auto *find = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+    QVERIFY(find);
+    QCOMPARE(find->accessibleName(), QString("Find"));
+    pressAlt();
+    QCOMPARE(QApplication::focusWidget(), find);
+    QVERIFY(!menuBar->isVisible());
+    find->clear();
+    QTest::keyClick(nativeWindow, 'b');
+    QCOMPARE(find->text(), QString("b"));
+    pressAlt();
+    QCOMPARE(QApplication::focusWidget(), find);
+    QVERIFY(menuBar->isVisible());
+    QTest::keyClick(nativeWindow, Qt::Key_Escape);
+    auto *fileMenu = menuBar->actions().front()->menu();
+    QVERIFY(fileMenu);
+    fileMenu->setStyle(&style);
+    editor->setFocus();
+    QTest::keyClick(nativeWindow, Qt::Key_F, Qt::AltModifier);
+    QTRY_VERIFY(fileMenu->isVisible());
+    QVERIFY(fileMenu->windowHandle());
+    QTest::keyPress(fileMenu->windowHandle(), Qt::Key_Alt);
+    QTRY_VERIFY(!fileMenu->isVisible());
+    QTest::keyRelease(nativeWindow, Qt::Key_Alt);
+    QVERIFY(menuBar->isVisible());
+    QTRY_COMPARE(QApplication::focusWidget(), editor);
+    QTest::keyPress(nativeWindow, Qt::Key_Alt);
+    QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::AltModifier, QPoint(10, 10));
+    QTest::keyRelease(nativeWindow, Qt::Key_Alt);
+    QVERIFY(menuBar->isVisible());
+    QTest::keyPress(nativeWindow, Qt::Key_Alt);
+    const QPoint at(10, 10);
+    QWheelEvent wheel(at, editor->viewport()->mapToGlobal(at), {}, {0, 120},
+                      Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(editor->viewport(), &wheel);
+    QTest::keyRelease(nativeWindow, Qt::Key_Alt);
+    QVERIFY(menuBar->isVisible());
     emit menuBar->triggered(toggle);
     QVERIFY(menuBar->isVisible());
     toggle->trigger();

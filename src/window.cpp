@@ -3864,7 +3864,9 @@ bool Window::eventFilter(QObject *object, QEvent *event)
 #ifdef Q_OS_WIN
     // Native keys pass through a QWindow before Qt dispatches them to the focused widget.
     // Track only the widget delivery; let Qt handle key events in popups and dialogs.
-    if (object == this && event->type() == QEvent::WindowDeactivate) m_altAlone = false;
+    if ((object == this && event->type() == QEvent::WindowDeactivate)
+        || event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel)
+        m_altAlone = false;
     if (object->isWidgetType() && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride
                                   || event->type() == QEvent::KeyRelease))
     {

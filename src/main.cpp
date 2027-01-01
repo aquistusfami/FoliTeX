@@ -1,12 +1,10 @@
 #include "window.h"
+#include "folitexstyle.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QTimer>
 #include <QStyleFactory>
-#include <QProxyStyle>
-#include <QPushButton>
-#include <QMenu>
 #include <QPalette>
 #include <QIcon>
 #include <QSettings>
@@ -40,28 +38,7 @@ int main(int argc, char **argv)
 #else
     app.setWindowIcon(QIcon(":/folitex.svg"));
 #endif
-    // Fusion without underlined menu mnemonics (File, Edit…); Alt+F and friends still work.
-    struct Style : QProxyStyle
-    {
-        using QProxyStyle::QProxyStyle;
-        int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const override
-        {
-            // Combo boxes drop a list below them, which the style sheet draws like a menu.
-            return hint == SH_UnderlineShortcut || hint == SH_ComboBox_Popup ? 0 : QProxyStyle::styleHint(hint, option, widget, data);
-        }
-        // Push buttons take focus from Tab only, like tool buttons: a click (Build) leaves focus
-        // where it was, so the focus ring below means "the keyboard is here".
-        void polish(QWidget *widget) override
-        {
-            QProxyStyle::polish(widget);
-            if (qobject_cast<QPushButton *>(widget)) widget->setFocusPolicy(Qt::TabFocus);
-#ifndef Q_OS_WIN // needs a frameless, shadowless window there
-            if (qobject_cast<QMenu *>(widget) || widget->inherits("QComboBoxPrivateContainer")) widget->setAttribute(Qt::WA_TranslucentBackground); // nothing behind the round corners
-#endif
-        }
-        using QProxyStyle::polish;
-    };
-    app.setStyle(new Style(QStyleFactory::create("Fusion")));
+    app.setStyle(new FoliTeXStyle(QStyleFactory::create("Fusion")));
     setLightTheme(QSettings().value("theme").toString() == "light");
     // Colour roles, named by token; editor.cpp inkColors() resolves them for each theme.
     QPalette palette;
