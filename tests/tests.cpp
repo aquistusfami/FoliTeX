@@ -2205,6 +2205,11 @@ void Tests::menuBarToggle()
     QApplication::sendEvent(editor->viewport(), &wheel);
     QTest::keyRelease(nativeWindow, Qt::Key_Alt);
     QVERIFY(menuBar->isVisible());
+    const QPoint inWindow = editor->viewport()->mapTo(&window, at);
+    QTest::mousePress(nativeWindow, Qt::LeftButton, Qt::NoModifier, inWindow);
+    pressAlt();
+    QTest::mouseRelease(nativeWindow, Qt::LeftButton, Qt::NoModifier, inWindow);
+    QVERIFY(menuBar->isVisible());
     emit menuBar->triggered(toggle);
     QVERIFY(menuBar->isVisible());
     toggle->trigger();

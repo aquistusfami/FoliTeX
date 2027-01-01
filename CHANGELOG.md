@@ -2,10 +2,24 @@
 
 ## Unreleased
 
-- On Windows, File, Edit and the other menus appear below the title bar at startup. Alt toggles
-  them for the session, and Explorer and the taskbar show the FoliTeX icon.
-- On other platforms, the menus are a row at the top again, lined up with the side bar.
-  View → Menu bar hides it; the menus are then in the **⋯** button.
+## 0.13.0 — 2027-01-01
+
+The menus are back in plain sight, and Windows shows the FoliTeX icon.
+
+![LaTeX source and PDF in FoliTeX](https://raw.githubusercontent.com/aquistusfami/FoliTeX/v0.13.0/docs/screenshot.png)
+
+### Downloads
+- **Windows x64** — FoliTeX 0.11.0 and later can update itself: see the Help menu. Otherwise extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.13.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.13.0/docs/INSTALL.md).
+
+### Interface
+- File, Edit, Insert and the other menus are a row at the top again. The row starts out
+  shown even if you hid it in 0.12.0.
+- On Linux and macOS, View → Menu bar hides the row; the menus are then in the **⋯** button.
+- On Windows, Alt or View → Menu bar hides and shows the row until you close FoliTeX. It is
+  there again at the next start, and there is no **⋯** button.
+- `folitex.exe` and its windows show the FoliTeX icon in Explorer and the taskbar on Windows.
 
 ## 0.12.0 — 2026-12-28
 

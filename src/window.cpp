@@ -3875,7 +3875,8 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         const bool loneAlt = key->key() == Qt::Key_Alt
             && !(key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier));
         if (!belongsToWindow) m_altAlone = false;
-        else if (event->type() != QEvent::KeyRelease) m_altAlone = loneAlt;
+        // Alt pressed while a mouse button is down belongs to the drag.
+        else if (event->type() != QEvent::KeyRelease) m_altAlone = loneAlt && QGuiApplication::mouseButtons() == Qt::NoButton;
         else if (key->key() == Qt::Key_Alt)
         {
             const bool toggleMenus = m_altAlone && loneAlt;
