@@ -991,7 +991,7 @@ Window::Window() : m_runner(this)
     m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
     m_selectionBarAction->setCheckable(true);
     m_selectionBarAction->setChecked(Editor::selectionBarEnabled);
-    // The menus are a row at the top, or the ⋯ button when that row is off; hidden, a lone Alt shows it until used.
+    // A lone Alt can reveal the menu row when it is hidden.
     m_menuBarAction = add("Menu bar", QKeySequence(), [this](bool on) { setMenuBarShown(on); });
     m_menuBarAction->setCheckable(true);
     // Choosing an item hides a revealed menu bar again; a keyboard shortcut (Ctrl+S) is not a choice.
@@ -1487,6 +1487,12 @@ Window::Window() : m_runner(this)
     m_title = new ElidedLabel;
     m_title->setObjectName("documentTitle");
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
+    headerLine->addSpacing(4);
+    headerLine->addWidget(m_title, 1);
+    headerLine->addWidget(capsule({m_engine, m_typstLabel}));
+    headerLine->addWidget(m_build);
+#ifndef Q_OS_WIN
     m_menuButton = new QToolButton;
     setGlyph(m_menuButton, "ellipsis", 18);
     m_menuButton->setObjectName("menuButton");
@@ -1496,10 +1502,8 @@ Window::Window() : m_runner(this)
     auto *allMenus = new QMenu(m_menuButton);
     allMenus->addActions(menuBar->actions());
     m_menuButton->setMenu(allMenus);
-    for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
-    headerLine->addSpacing(4);
-    headerLine->addWidget(m_title, 1);
-    for (QWidget *widget : std::initializer_list<QWidget *>{capsule({m_engine, m_typstLabel}), m_build, m_menuButton}) headerLine->addWidget(widget);
+    headerLine->addWidget(m_menuButton);
+#endif
     m_footer = new QWidget;
     m_footer->setObjectName("editorFooter");
     m_footer->setAttribute(Qt::WA_StyledBackground);
@@ -1949,6 +1953,9 @@ Window::Window() : m_runner(this)
     row->addWidget(m_horizontal);
     layout->addLayout(row, 1); // the top bar keeps its height; panes take the rest
     setCentralWidget(central);
+#ifdef Q_OS_WIN
+    setMenuBarShown(true);
+#endif
     qApp->installEventFilter(this); // last: eventFilter uses the widgets built above
     connect(&m_runner, &BuildRunner::output, this, [this](const QString &text)
     {
@@ -2434,6 +2441,10 @@ void Window::toggleZen()
     {
         for (auto &widget : m_zenHidden) if (widget) widget->show();
         m_zenHidden.clear();
+#ifdef Q_OS_WIN
+        // A temporary reveal in Focus must not change the session's menu setting.
+        m_topBar->setVisible(m_menuBarShown);
+#endif
         m_zenHint->hide();
         m_row->setContentsMargins(0, 0, 0, 0);
         return;
@@ -3748,8 +3759,12 @@ void Window::goToProblem(int index)
 void Window::setMenuBarShown(bool on)
 {
     m_menuBarShown = on;
+#ifdef Q_OS_WIN
+    m_topBar->setVisible(on && m_zenHidden.isEmpty());
+#else
     m_topBar->setVisible(on);
     m_menuButton->setVisible(!on); // the same menus twice is clutter
+#endif
     m_menuBarAction->setChecked(on);
 }
 
@@ -3845,10 +3860,37 @@ bool Window::isInAgentTerminal(QWidget *widget) const
 
 bool Window::eventFilter(QObject *object, QEvent *event)
 {
-    // A lone Alt (pressed and released with no other key) shows or hides a hidden menu bar.
-    // The application filter may see one key event per receiver, hence the flag reset.
-    // Keys bound to shortcuts (Alt+Z) arrive only as ShortcutOverride, never as KeyPress.
     if (object == m_panel && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) updatePanelActions();
+#ifdef Q_OS_WIN
+    // Native keys pass through a QWindow before Qt dispatches them to the focused widget.
+    // Track only the widget delivery; let Qt handle key events in popups and dialogs.
+    if ((object == this && event->type() == QEvent::WindowDeactivate)
+        || event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel)
+        m_altAlone = false;
+    if (object->isWidgetType() && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride
+                                  || event->type() == QEvent::KeyRelease))
+    {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const bool belongsToWindow = static_cast<QWidget *>(object)->window() == this && !QApplication::activePopupWidget();
+        const bool loneAlt = key->key() == Qt::Key_Alt
+            && !(key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier));
+        if (!belongsToWindow) m_altAlone = false;
+        else if (event->type() != QEvent::KeyRelease) m_altAlone = loneAlt;
+        else if (key->key() == Qt::Key_Alt)
+        {
+            const bool toggleMenus = m_altAlone && loneAlt;
+            m_altAlone = false;
+            if (toggleMenus)
+            {
+                if (m_zenHidden.isEmpty()) setMenuBarShown(!m_menuBarShown);
+                else m_topBar->setVisible(m_topBar->isHidden());
+                return true;
+            }
+        }
+    }
+#else
+    // A lone Alt temporarily shows a hidden menu bar. Shortcuts such as Alt+Z
+    // can arrive only as ShortcutOverride, without a KeyPress.
     if (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)
         m_altAlone = static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt;
     else if (event->type() == QEvent::KeyRelease && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt && m_altAlone)
@@ -3856,6 +3898,7 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         m_altAlone = false;
         if (menusTucked()) m_topBar->setVisible(!m_topBar->isVisible());
     }
+#endif
     // Let the embedded Agent terminal receive Ctrl/Alt control chords instead of window shortcuts.
     if (event->type() == QEvent::ShortcutOverride && object->isWidgetType())
     {

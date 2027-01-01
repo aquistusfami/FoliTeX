@@ -230,7 +230,9 @@ private:
     QLabel *m_title;
     QMenuBar *m_menuBar;
     QAction *m_menuBarAction;
+#ifndef Q_OS_WIN
     QToolButton *m_menuButton;
+#endif
     bool m_menuBarShown = false;
     bool menusTucked() const { return !m_menuBarShown || !m_zenHidden.isEmpty(); } // a lone Alt shows them
     bool m_altAlone = false;
