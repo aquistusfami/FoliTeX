@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.14.0 — 2027-01-02
+
+Markdown files open as a formatted page you can export to PDF or HTML, and there is a terminal beside Agent.
+
+![LaTeX source and PDF in FoliTeX](https://raw.githubusercontent.com/aquistusfami/FoliTeX/v0.14.0/docs/screenshot.png)
+
+### Downloads
+- **Windows x64** — FoliTeX 0.11.0 and later can update itself: see the Help menu. Otherwise extract the entire portable ZIP and run `FoliTeX/folitex.exe`. This experimental build is **unsigned**. Delete the folder to uninstall.
+- **Arch Linux x86_64** — Install the package with `sudo pacman -U ./folitex-0.14.0-1-x86_64.pkg.tar.zst`.
+- **Other Linux distributions and macOS** — See the [installation guide](https://github.com/aquistusfami/FoliTeX/blob/v0.14.0/docs/INSTALL.md).
+
 ### Interface
 - View → Terminal (Ctrl+\`) opens a shell in the project folder, in a tab beside Agent.
 
