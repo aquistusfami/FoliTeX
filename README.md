@@ -63,6 +63,6 @@ Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 ## License
 
 FoliTeX is licensed under [GPL-3.0-only](LICENSE). It was previously developed as TeXLite.
-The interface icons are from [Framework7 Icons](https://framework7.io/icons/) ([MIT](src/icons/LICENSE)).
+The interface icons are from [Framework7 Icons](https://framework7.io/icons/) ([MIT](src/icons/LICENSE)), the emoji names from [gemoji](https://github.com/github/gemoji) ([MIT](src/emoji-LICENSE)).
 Its behaviour was informed by studying TeXstudio and VS Code; it contains no code from
 either project and is not affiliated with them.

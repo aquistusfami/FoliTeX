@@ -763,6 +763,11 @@ Window::Window() : m_runner(this)
     });
     add("Save as…", QKeySequence::SaveAs, [this] { save(currentEditor(), true); });
     add("Save PDF as…", {}, [this] { savePdf(); });
+    m_exportMenu = menu->addMenu("Export Markdown");
+    std::swap(menu, m_exportMenu);
+    add("Export as PDF…", {}, [this] { exportMarkdown("pdf"); });
+    add("Export as HTML…", {}, [this] { exportMarkdown("html"); });
+    std::swap(menu, m_exportMenu);
     add("Create checkpoint", QKeySequence("Ctrl+Alt+S"), [this]
     {
         auto *e = currentEditor();
@@ -833,6 +838,10 @@ Window::Window() : m_runner(this)
     addTyping("Move down", QKeySequence("Alt+Down"), [this] { if (auto *editor = currentEditor()) editor->moveLines(1); });
     addTyping("Duplicate", QKeySequence("Ctrl+D"), typing(&Editor::duplicateLines));
     addTyping("Delete", QKeySequence("Ctrl+Shift+K"), typing(&Editor::deleteLines));
+    menu = editMenu->addMenu("Cursors");
+    addTyping("Add next occurrence", QKeySequence("Alt+J"), typing(&Editor::addNextOccurrence));
+    addTyping("Add cursor above", QKeySequence("Ctrl+Alt+Up"), [this] { if (auto *editor = currentEditor()) editor->addCursor(-1); });
+    addTyping("Add cursor below", QKeySequence("Ctrl+Alt+Down"), [this] { if (auto *editor = currentEditor()) editor->addCursor(1); });
     menu = editMenu->addMenu("Folding");
     add("Fold", QKeySequence("Ctrl+Shift+["), [this] { if (auto *editor = currentEditor()) editor->foldAtCursor(); });
     add("Unfold", QKeySequence("Ctrl+Shift+]"), [this]
@@ -2166,6 +2175,7 @@ void Window::updateMarkdownSwitch()
     auto *editor = currentEditor();
     const bool markdown = editor && editor->markdown(), reading = markdown && editor->reading();
     m_readAction->setEnabled(markdown);
+    for (auto *action : m_exportMenu->actions()) action->setEnabled(markdown);
     m_readAction->setChecked(reading);
     m_besideAction->setEnabled(markdown);
     m_besideAction->setChecked(markdown && editor->beside());
@@ -2916,6 +2926,34 @@ void Window::savePdf(QString target)
     const QByteArray bytes = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
     const bool saved = !bytes.isEmpty() && out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
     keepStatus(saved ? "PDF saved as " + QFileInfo(target).fileName() : "Could not save the PDF: " + (out.errorString().isEmpty() ? in.errorString() : out.errorString()));
+}
+
+void Window::exportMarkdown(const QString &ending)
+{
+    auto *editor = currentEditor();
+    if (!editor || !editor->markdown()) return;
+    const QString source = editor->property("path").toString();
+    const QString name = source.isEmpty() ? m_workspace + "/Untitled" : QFileInfo(source).absolutePath() + '/' + QFileInfo(source).completeBaseName();
+    QFileDialog dialog(this, "Export as " + ending.toUpper(), QFileInfo(name).absolutePath(), ending.toUpper() + " (*." + ending + ')');
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix(ending); // before it asks whether to replace a file
+    dialog.selectFile(QFileInfo(name).fileName() + '.' + ending);
+    if (dialog.exec() != QDialog::Accepted) return;
+    QString target = dialog.selectedFiles().value(0);
+    if (!target.endsWith('.' + ending, Qt::CaseInsensitive))
+    {
+        target += '.' + ending;
+        if (QFileInfo::exists(target)) { keepStatus(QFileInfo(target).fileName() + " already exists · Choose another name"); return; }
+    }
+    if (const QString real = QFileInfo(target).canonicalFilePath(); !real.isEmpty())
+        for (int i = 0; i < m_tabs->count(); ++i)
+            if (auto *other = qobject_cast<Editor *>(m_tabs->widget(i)); other && QFileInfo(other->property("path").toString()).canonicalFilePath() == real)
+            {
+                keepStatus(QFileInfo(target).fileName() + " is open here · Choose another name");
+                return;
+            }
+    keepStatus("Exporting " + QFileInfo(target).fileName() + "…");
+    editor->exportMarkdown(target);
 }
 
 void Window::setTabTitle(Editor *editor)

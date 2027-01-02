@@ -23,6 +23,7 @@ QString themed(QString text); // every mapped #RRGGBB in a style sheet or SVG
 
 // What to pass QProcess for a tool on PATH: Windows would try a bare name in the current folder before PATH.
 QString findProgram(const QString &name);
+const QHash<QString, QString> &emoji(); // by their GitHub names, without colons (mdtyping.cpp)
 // True if a path named by document text leaves for a network server that fromFile is not on.
 // Windows opens //server paths over SMB and may send the user's credentials with the request.
 bool leavesServer(const QString &path, const QString &fromFile);
@@ -94,6 +95,7 @@ public:
     // Markdown only: the document set for reading, over the source. goToLine() and editing go back to the source.
     bool reading() const;
     void setReading(bool on);
+    void exportMarkdown(const QString &path); // .pdf or .html; notice() tells how it went
     bool beside() const { return m_beside; } // the page is shown on the right of the source
     void setBeside(bool on);
     QRect pageRect() const;
@@ -141,6 +143,9 @@ public:
     void moveLines(int step);
     void duplicateLines();
     void deleteLines();
+    // Several cursors (cursors.cpp).
+    void addCursor(int step); // a line above (-1) or below
+    void addNextOccurrence();
     void closeEnvironment();
     static QString closingFor(const QString &textBefore);
     static QList<OutlineEntry> outline(const QString &text, bool typst = false, bool markdown = false);
@@ -186,14 +191,29 @@ protected:
     void paintEvent(QPaintEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *object, QEvent *event) override;
     bool canInsertFromMimeData(const QMimeData *source) const override;
     void insertFromMimeData(const QMimeData *source) override;
+    QMimeData *createMimeDataFromSelection() const override;
 private:
-    enum class Context { Command, Environment, Reference, Citation, Name, Slash, Language, Alert };
+    QList<QTextCursor> m_cursors; // beside textCursor()
+    bool m_atAll = false; // they change together, so a move of the cursor does not drop the others
+    void useCursor(const QTextCursor &cursor);
+    void dropCursors();
+    void joinCursors();
+    struct Change { int from, to; QString text; int anchor = -1, position = -1; }; // the cursor afterwards, within the text or at its end
+    void changeAll(const std::function<Change(const QTextCursor &, int)> &make, bool join = false);
+    void moveAll(const std::function<void(QTextCursor &)> &move);
+    void showAll();
+    bool keyAtAll(QKeyEvent *event);
+    void pasteAll(const QMimeData *source);
+    void composeAll(QInputMethodEvent *event);
+    bool m_composedAll = false; // an input method has taken the selected words away
+    enum class Context { Command, Environment, Reference, Citation, Name, Slash, Language, Alert, Emoji, Note };
     QCompleter *m_completion;
     Context m_context = Context::Command;
     QList<QTextCursor> m_placeholders;

@@ -2,6 +2,9 @@
 #include "editor.h"
 
 #include <QCompleter>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QTextBlock>
@@ -545,12 +548,26 @@ static const QList<std::pair<QString, QString>> &slashCommands()
     return commands;
 }
 
-// What can be completed before the cursor: "/" on an empty line, the language of a fence, [!NOTE], and the file of a link.
+const QHash<QString, QString> &emoji()
+{
+    static const QHash<QString, QString> all = []
+    {
+        QHash<QString, QString> names;
+        QFile file(":/emoji.txt");
+        if (file.open(QIODevice::ReadOnly))
+            for (const QString &line : QString::fromUtf8(file.readAll()).remove('\r').split('\n', Qt::SkipEmptyParts)) names.insert(line.section(' ', 0, 0), line.section(' ', 1));
+        return names;
+    }();
+    return all;
+}
+
+// What can be completed before the cursor: "/" on an empty line, the language of a fence, [!NOTE], the file of a link, :emoji and [[note.
 QStringList Editor::markdownWords(const QString &before, QString &prefix)
 {
     const auto block = textCursor().block();
     const QString after = block.text().mid(before.size());
-    static const QRegularExpression slash(R"(^\s*(?:>\s*)*/([A-Za-z][A-Za-z0-9 ]*)?$)"), language(R"(^[ \t]*(?:>[ \t]*)*(?:`{3,}|~{3,})([\w+#-]*)$)"), alert(R"(^\s*(?:>\s*)+\[!([A-Za-z]*)$)"), link(R"(\]\(([^()\s<>:#]*)$)");
+    static const QRegularExpression slash(R"(^\s*(?:>\s*)*/([A-Za-z][A-Za-z0-9 ]*)?$)"), language(R"(^[ \t]*(?:>[ \t]*)*(?:`{3,}|~{3,})([\w+#-]*)$)"), alert(R"(^\s*(?:>\s*)+\[!([A-Za-z]*)$)"), link(R"(\]\(([^()\s<>:#]*)$)"),
+        face(R"((?:^|[\s(>*_~|]):([a-z0-9_+-]{2,})$)"), note(R"(\[\[([^\[\]]*)$)");
     const bool code = rawAt(block.position());
     QRegularExpressionMatch m;
     QStringList words;
@@ -574,6 +591,18 @@ QStringList Editor::markdownWords(const QString &before, QString &prefix)
     {
         m_context = Context::Name;
         words = projectFiles("markdown");
+    }
+    else if (!rawAt(textCursor().position()) && (m = note.match(before)).hasMatch())
+    {
+        m_context = Context::Note;
+        for (const QString &file : projectFiles("markdown"))
+            if (file.endsWith(".md", Qt::CaseInsensitive) || file.endsWith(".markdown", Qt::CaseInsensitive)) words << QString(file).replace("%20", " ");
+    }
+    else if (!rawAt(textCursor().position()) && (m = face.match(before)).hasMatch())
+    {
+        m_context = Context::Emoji;
+        for (auto it = emoji().cbegin(); it != emoji().cend(); ++it) if (it.key().startsWith(m.captured(1))) words << it.key() + ' ' + it.value();
+        words.sort();
     }
     prefix = m.captured(1);
     return words;
@@ -602,6 +631,21 @@ void Editor::completeMarkdown(QTextCursor cursor, const QString &text)
         if (document()->characterAt(cursor.position()) == ']') cursor.deleteChar();
         cursor.insertText(text + ']');
         if (cursor.atBlockEnd()) cursor.insertText('\n' + lineOf(cursor.block().text()).quote);
+    }
+    else if (m_context == Context::Emoji)
+    {
+        cursor.deletePreviousChar(); // the colon
+        cursor.insertText(text.section(' ', 1));
+    }
+    else if (m_context == Context::Note)
+    {
+        // [[ becomes an ordinary link that says the title of the other note.
+        cursor.setPosition(cursor.position() - 2);
+        cursor.setPosition(cursor.position() + 2 + (cursor.block().text().mid(cursor.positionInBlock() + 2, 2) == "]]" ? 2 : 0), QTextCursor::KeepAnchor);
+        QString title = QFileInfo(text).completeBaseName();
+        if (QFile file(QFileInfo(property("path").toString()).dir().absoluteFilePath(text)); file.open(QIODevice::ReadOnly))
+            if (const auto headings = outline(QString::fromUtf8(file.read(65536)).replace("\r\n", "\n"), false, true); !headings.isEmpty()) title = headings.first().title;
+        cursor.insertText('[' + title.remove('[').remove(']') + "](" + QString(text).replace(' ', "%20") + ')');
     }
     else cursor.insertText(text);
     setTextCursor(cursor);

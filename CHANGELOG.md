@@ -5,6 +5,10 @@
 ### Interface
 - View → Terminal (Ctrl+\`) opens a shell in the project folder, in a tab beside Agent.
 
+### Editor
+- Several cursors: Alt+J adds the next place with the selected text, Ctrl+Alt+Up and
+  Ctrl+Alt+Down a line above or below, Alt+click any other place. Esc leaves one.
+
 ### Markdown
 - A `.md` file opens as a formatted page: headings, lists, tasks, tables, callouts, coloured
   code, pictures and LaTeX formulas. Ctrl+E or the Read | Split | Edit switch shows the source,
@@ -12,7 +16,10 @@
 - Writing Markdown is quicker: `/` on an empty line inserts headings, tables, callouts and
   more; lists continue, nest with Tab and renumber themselves; Tab goes through table cells
   and lines them up; code fences close and suggest their language; a web address pasted over
-  words makes a link. Headings are in the outline.
+  words makes a link. `[[` links another note and `:` suggests emoji. Headings are in the outline.
+- File → Export Markdown writes the page as a PDF, or as one HTML file with its pictures and formulas inside,
+  ready to send or to put on a web server.
+- Mermaid diagrams are drawn in GitHub's colours when `mmdr` is installed. Code blocks and diagrams have a copy button.
 
 ## 0.13.0 — 2027-01-01
 

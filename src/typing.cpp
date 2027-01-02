@@ -1461,6 +1461,7 @@ bool Editor::canInsertFromMimeData(const QMimeData *source) const
 // A picture, copied or dropped, becomes a file of the project and a figure; other files open in a tab.
 void Editor::insertFromMimeData(const QMimeData *source)
 {
+    if (!m_cursors.isEmpty() && source->hasText() && !source->hasUrls()) { pasteAll(source); return; }
     QStringList files;
     for (const QUrl &url : source->urls())
         if (url.isLocalFile()) files << url.toLocalFile();

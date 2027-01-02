@@ -2,11 +2,14 @@
 #include "editor.h"
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QImageReader>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
@@ -16,17 +19,11 @@
 #include <QTextBlock>
 #include <QTextList>
 #include <QTextTable>
+#include <QToolButton>
 #include <QWheelEvent>
 
-static const QString mathScheme = "folitex-math:", imageScheme = "folitex-image:";
-// What paintEvent draws itself: rules, callouts (1 and up), marks of items (0 a dot, 1 an open task, 2 a done one) and code inside a line.
-constexpr int ruleProperty = QTextFormat::UserProperty + 1, calloutProperty = ruleProperty + 1, itemProperty = ruleProperty + 2, codeProperty = ruleProperty + 3;
-constexpr char16_t calloutMark = 0xE000; // a private character in front of the title, until style() has seen it
-
-struct Callout { const char *name, *icon, *colour; };
-static const Callout callouts[] = {
-    {"Note", "info_circle", "#0A84FF"}, {"Tip", "lightbulb", "#30D158"}, {"Important", "exclamationmark_bubble", "#BF5AF2"},
-    {"Warning", "exclamationmark_triangle", "#FF9F0A"}, {"Caution", "exclamationmark_octagon", "#FF453A"}};
+// What paintBehind draws: rules, callouts (1 and up), marks of items (0 a dot, 1 an open task, 2 a done one) and code inside a line.
+constexpr int ruleProperty = QTextFormat::UserProperty + 1, calloutProperty = ruleProperty + 1, itemProperty = ruleProperty + 2, codeProperty = ruleProperty + 3, diagramSource = ruleProperty + 4;
 
 MarkdownView::MarkdownView(Editor *editor) : QTextBrowser(editor), m_editor(editor)
 {
@@ -38,12 +35,36 @@ MarkdownView::MarkdownView(Editor *editor) : QTextBrowser(editor), m_editor(edit
     setBackgroundRole(QPalette::Base); // also behind the scroll bar, where the source would show through
     setAutoFillBackground(true);
     new SmoothScroll(this);
+    viewport()->setMouseTracking(true);
+    m_copy = new QToolButton(viewport());
+    m_copy->setObjectName("copyCode");
+    m_copy->setAccessibleName("Copy code");
+    m_copy->setToolTip("Copy code");
+    m_copy->setCursor(Qt::ArrowCursor);
+    m_copy->setFocusPolicy(Qt::NoFocus);
+    m_copy->setFixedSize(28, 28);
+    m_copy->hide();
+    connect(m_copy, &QToolButton::clicked, this, [this]
+    {
+        QStringList lines;
+        if (const QString source = diagramIn(document()->findBlockByNumber(m_copied.first)); !source.isEmpty()) lines << source;
+        else for (int i = m_copied.first; i <= m_copied.second; ++i) lines << document()->findBlockByNumber(i).text();
+        QApplication::clipboard()->setText(lines.join('\n'));
+        m_copy->setIcon(iconPixmap("checkmark"));
+    });
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, m_copy, &QWidget::hide);
     m_refresh.setSingleShot(true);
     m_refresh.setInterval(200);
     connect(&m_refresh, &QTimer::timeout, this, &MarkdownView::refresh);
     connect(editor, &QTextEdit::textChanged, this, [this] { if (!isHidden()) m_refresh.start(); }); // an agent or another program wrote the file
     connect(this, &QTextBrowser::anchorClicked, this, &MarkdownView::follow);
     connect(this, &QTextBrowser::highlighted, this, [this](const QUrl &url) { viewport()->setToolTip(url.toDisplayString().toHtmlEscaped()); });
+}
+
+// A process that ends with the view must not call back into it.
+MarkdownView::~MarkdownView()
+{
+    for (auto *process : findChildren<QProcess *>()) process->disconnect();
 }
 
 // Images come from load() only; nothing named in a document is loaded by Qt itself.
@@ -55,6 +76,7 @@ QVariant MarkdownView::loadResource(int, const QUrl &)
 
 int MarkdownView::columnWidth() const
 {
+    if (!m_export.isEmpty()) return int((QPageSize(paperSize).size(QPageSize::Point).width() - 2 * paperMargin) * paperUnit());
     return std::min(viewport()->width() - 48, QFontInfo(document()->defaultFont()).pixelSize() * 45);
 }
 
@@ -101,6 +123,7 @@ QString MarkdownView::prepared(QString text)
 {
     m_formulas.clear();
     m_images.clear();
+    m_diagrams.clear();
     QStringList links;
     static const QRegularExpression front(R"(\A---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|\z))");
     text.remove(front);
@@ -108,7 +131,7 @@ QString MarkdownView::prepared(QString text)
         R"((?<code>^[ >\t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(?<fence>`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^[ >\t]*\k<fence>[`~]*[ \t]*$|[\s\S]*\z)|(?<!`)(?<ticks>`+)(?!`)(?:[^`]|(?!(?<!`)\k<ticks>(?!`))`)+\k<ticks>(?!`)|\\[\\$`]|\]\(<[^<>\n]*>))"
         R"(|\$\$(?<display>(?:[^$\\]|\\[\s\S])+?)\$\$|\\\[(?<brackets>(?:(?!\n\s*\n|\\\[)[\s\S])+?)\\\])"
         R"(|(?<![\w$])\$(?=[^\s$])(?<inline>(?:[^$\\\n]|\\[^\n]|\n(?!\s*\n))*?(?:[^\s$\\]|\\[^\s]))\$(?![\d$])|\\\((?<round>(?:(?!\n\s*\n|\\\()[\s\S])+?)\\\))"
-        R"(|^(?<quote>[ \t]*(?:>[ \t]*)+)\[!(?<alert>NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$)"
+        R"(|^(?<quote>[ \t]*(?:>[ \t]*)+)\[!(?<alert>NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$|(?<![\w:/]):(?<face>[a-z0-9_+-]+):(?!\w))"
         R"(|(?<empty>!\[\](?=\()(?:\(<[^<>\n]*>)?)|(?<html>(?:(?<=>\n)[ \t]+)?(?:<!--[\s\S]*?-->|</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>)))",
         QRegularExpression::MultilineOption | QRegularExpression::CaseInsensitiveOption);
     // Code by its indent: behind a blank line, and not under an item of a list.
@@ -129,14 +152,39 @@ QString MarkdownView::prepared(QString text)
     }
     QString result;
     qsizetype last = 0;
+    int blocks = 0;
     for (auto it = token.globalMatch(text); it.hasNext();)
     {
         const auto match = it.next();
-        if (match.hasCaptured("code")) continue;
         while (!indented.isEmpty() && indented.first().second < match.capturedStart()) indented.removeFirst();
         if (!indented.isEmpty() && indented.first().first <= match.capturedStart()) continue;
+        if (match.hasCaptured("code"))
+        {
+            // A diagram stands in for its source once it is drawn.
+            static const QRegularExpression mermaid(R"(\A {0,3}(?:`{3,}|~{3,})[ \t]*mermaid[ \t]*\n([\s\S]*)\n[^\n]*\z)", QRegularExpression::CaseInsensitiveOption);
+            const auto diagram = mermaid.match(match.captured());
+            if (diagram.hasMatch()) m_diagrams << diagram.captured(1);
+            if (!diagram.hasMatch() || m_pictures.value(diagramKey(m_diagrams.last())).pixmap.isNull())
+            {
+                // A number behind the language tells two blocks in a row apart.
+                if (!match.hasCaptured("fence")) continue;
+                qsizetype at = match.capturedEnd("fence");
+                while (text[at] == ' ' || text[at] == '\t') ++at;
+                while (!text[at].isSpace()) ++at;
+                result += QStringView(text).mid(last, at - last);
+                result += '{' + QString::number(++blocks);
+                last = at;
+                continue;
+            }
+            result += QStringView(text).mid(last, match.capturedStart() - last);
+            result += "![Diagram](" + diagramScheme + QString::number(m_diagrams.size() - 1) + ")";
+            last = match.capturedEnd();
+            continue;
+        }
+        if (match.hasCaptured("face") && !emoji().contains(match.captured("face").toLower())) continue;
         result += QStringView(text).mid(last, match.capturedStart() - last);
         last = match.capturedEnd();
+        if (match.hasCaptured("face")) { result += emoji().value(match.captured("face").toLower()); continue; }
         if (match.hasCaptured("empty")) { result += "![Image]" + match.captured("empty").mid(3); continue; } // Qt leaves out a picture without words
         if (match.hasCaptured("html"))
         {
@@ -162,27 +210,56 @@ QString MarkdownView::prepared(QString text)
     return result += QStringView(text).mid(last);
 }
 
+QTextDocument *MarkdownView::parsed()
+{
+    auto *next = new QTextDocument(this); // without a layout until it is styled
+    next->setUndoRedoEnabled(false);
+    QFont font = QApplication::font();
+    font.setPointSizeF(m_export.isEmpty() ? m_editor->font().pointSizeF() * 1.08 : 11);
+    if (!m_export.isEmpty()) font.setHintingPreference(QFont::PreferNoHinting); // letters keep the places they have in the PDF
+    next->setDefaultFont(font);
+    next->setIndentWidth(QFontInfo(font).pixelSize() * 2);
+    next->setMarkdown(prepared(m_export.isEmpty() ? m_editor->toPlainText() : m_source), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    // Qt leaves the head of a column to the left, and after a list puts an empty line into the first cell.
+    for (auto it = next->rootFrame()->begin(); !it.atEnd(); ++it)
+        if (auto *table = qobject_cast<QTextTable *>(it.currentFrame()))
+        {
+            const auto first = table->cellAt(0, 0);
+            if (auto edit = first.firstCursorPosition(); first.lastCursorPosition().block() != edit.block() && edit.block().length() < 2) edit.deleteChar();
+            for (int column = 0; table->rows() > 1 && column < table->columns(); ++column)
+            {
+                QTextBlockFormat side;
+                side.setAlignment(table->cellAt(1, column).firstCursorPosition().blockFormat().alignment());
+                table->cellAt(0, column).lastCursorPosition().mergeBlockFormat(side);
+            }
+        }
+    document()->setDefaultFont(font); // columnWidth() and key() go by it
+    return next;
+}
+
+QTextDocument *MarkdownView::build()
+{
+    const PaperColours light(!m_export.isEmpty());
+    auto *next = parsed();
+    style(next);
+    placePictures(next);
+    setMargins(next);
+    return next;
+}
+
 void MarkdownView::refresh()
 {
     m_refresh.stop();
     const double at = place();
     const QPointer<QTextDocument> old = document(); // Qt deletes the first one itself
-    auto *next = new QTextDocument(this); // without a layout until it is styled
-    next->setUndoRedoEnabled(false);
-    QFont font = QApplication::font();
-    font.setPointSizeF(m_editor->font().pointSizeF() * 1.08);
-    next->setDefaultFont(font);
-    next->setIndentWidth(QFontInfo(font).pixelSize() * 2);
-    next->setMarkdown(prepared(m_editor->toPlainText()), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
-    style(next);
-    old->setDefaultFont(font);
-    placePictures(next);
-    setMargins(next);
+    auto *next = build();
     setDocument(next);
     delete old;
     m_shownWidth = columnWidth();
     setPlace(at);
+    m_copy->hide();
     renderFormulas();
+    drawDiagrams();
 }
 
 QColor calloutColor(const QString &name)
@@ -200,7 +277,7 @@ static QColor calloutColor(int callout)
 
 // Comments, strings, numbers and keywords of a line of code, for the languages that share their form.
 // shortcut: a comment or string over several lines is coloured on its first only; KSyntaxHighlighting would know each language.
-static void colourCode(const QTextBlock &block)
+void colourCode(const QTextBlock &block)
 {
     static const QHash<QString, QString> comments = []
     {
@@ -290,11 +367,12 @@ void MarkdownView::style(QTextDocument *document)
         }
         if (isCode)
         {
-            const bool first = m_code.isEmpty() || m_code.last().second != block.blockNumber() - 1;
+            const auto language = [](const QTextBlock &code) { return std::pair(code.blockFormat().property(QTextFormat::BlockCodeLanguage), code.blockFormat().intProperty(QTextFormat::BlockQuoteLevel)); };
+            const bool after = !m_code.isEmpty() && m_code.last().second == block.blockNumber() - 1, first = !after || language(block.previous()) != language(block);
             if (first) m_code.append({block.blockNumber(), block.blockNumber()});
             else m_code.last().second = block.blockNumber();
-            const bool end = !next.isValid() || !next.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage);
-            format.setTopMargin(!first ? 0 : block == document->begin() ? em : block.previous().blockFormat().hasProperty(calloutProperty) ? em * 2.5 : em * 2); // the box begins 1 em above
+            const bool end = !next.isValid() || language(next) != language(block);
+            format.setTopMargin(!first ? 0 : block == document->begin() ? em : after ? em * 3 : block.previous().blockFormat().hasProperty(calloutProperty) ? em * 2.5 : em * 2); // the box begins 1 em above
             format.setBottomMargin(end ? em * 2 : 0);
             format.setLeftMargin(format.leftMargin() + em);
             format.setRightMargin(em);
@@ -314,7 +392,7 @@ void MarkdownView::style(QTextDocument *document)
             static constexpr double sizes[] = {1, 2, 1.5, 1.25, 1, 0.875, 0.85};
             look.clearProperty(QTextFormat::FontSizeAdjustment);
             look.setFontPointSize(size * sizes[std::clamp(level, 0, 6)] * (fixed ? 0.85 : 1));
-            if (level || title) look.setFontWeight(QFont::DemiBold);
+            if (level || title || look.fontWeight() > QFont::Medium) look.setFontWeight(QFont::DemiBold);
             look.setForeground(look.isAnchor() ? themeColor("#77C8C0") : title ? calloutColor(callout) : quote && !callout ? quiet : text);
             if (fixed) look.setFontFamilies(mono);
             if (fixed && !isCode) look.setProperty(codeProperty, true);
@@ -405,16 +483,25 @@ void MarkdownView::placePictures(QTextDocument *document)
                 edit.setBlockFormat(middle);
             }
         }
+        else if (name.startsWith(diagramScheme))
+        {
+            const QString source = m_diagrams.value(name.mid(diagramScheme.size()).toInt());
+            picture = m_pictures.value(diagramKey(source));
+            format.setProperty(diagramSource, source);
+            auto middle = edit.blockFormat();
+            middle.setAlignment(Qt::AlignHCenter);
+            edit.setBlockFormat(middle);
+        }
         else if (const QString path = localPath(name); !path.isEmpty())
         {
             const int width = format.width() > 0 ? std::min(room, int(format.width())) : room;
             id = path + '\n' + QString::number(width) + (format.width() > 0 ? "!" : "") + QFileInfo(path).lastModified().toString(Qt::ISODateWithMs);
             picture = used.contains(id) ? used.value(id) : m_pictures.value(id);
-            if (picture.pixmap.isNull() && pixels < 64'000'000) picture.pixmap = load(path, format.width() > 0 ? -width : width);
+            if (picture.pixmap.isNull() && pixels < (m_export.isEmpty() ? 64'000'000 : 256'000'000)) picture.pixmap = load(path, format.width() > 0 ? -width : width);
             if (!picture.pixmap.isNull() && !used.contains(id))
             {
                 used[id] = picture;
-                pixels += qint64(picture.pixmap.width()) * picture.pixmap.height(); // together no more than 256 MB
+                pixels += qint64(picture.pixmap.width()) * picture.pixmap.height(); // together no more than 256 MB, or 1 GB while a PDF is written
             }
         }
         if (pixmap.isNull())
@@ -428,7 +515,14 @@ void MarkdownView::placePictures(QTextDocument *document)
             continue;
         }
         double width = pixmap.deviceIndependentSize().width(), height = pixmap.deviceIndependentSize().height();
-        if (width > room) { height *= room / width; width = room; }
+        if (width > room)
+        {
+            height *= room / width;
+            width = room;
+            if (m_export.isEmpty()) pixmap = pixmap.scaledToWidth(qRound(room * devicePixelRatioF()), Qt::SmoothTransformation); // Qt would leave out thin lines
+        }
+        // A picture is never divided between pages.
+        if (const double tallest = (QPageSize(paperSize).size(QPageSize::Point).height() - 2 * paperMargin - 30) * paperUnit(); !m_export.isEmpty() && height > tallest) { width *= tallest / height; height = tallest; }
         if (math)
         {
             // Qt puts such a picture as deep below the line as its font goes, so the font sets the depth.
@@ -444,6 +538,8 @@ void MarkdownView::placePictures(QTextDocument *document)
     }
     for (const auto &formula : std::as_const(m_formulas)) // also those that are not on the page, so that they are not set again and again
         if (const QString id = key(formula); m_pictures.contains(id)) used[id] = m_pictures.value(id);
+    for (const QString &source : std::as_const(m_diagrams))
+        if (const QString id = diagramKey(source); m_pictures.contains(id)) used[id] = m_pictures.value(id);
     m_pictures = used;
 }
 
@@ -465,6 +561,9 @@ QPixmap MarkdownView::load(const QString &path, int width)
     if (!QFileInfo(path).isFile()) return {}; // a pipe would wait for its other end
     QImageReader reader(path);
     reader.setAutoTransform(true);
+    reader.setDecideFormatFromContent(true);
+    static const QList<QByteArray> pictures{"avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "jxl", "pbm", "pgm", "png", "ppm", "svg", "tif", "tiff", "webp"};
+    if (!pictures.contains(reader.format())) return {}; // Qt would also show the first page of a PDF
     if (reader.format().startsWith("svg"))
     {
         // Qt opens the files an SVG names, also on other computers.
@@ -472,7 +571,7 @@ QPixmap MarkdownView::load(const QString &path, int width)
         QFile file(path);
         if (reader.format() != "svg" || file.size() > 4'000'000 || !file.open(QIODevice::ReadOnly) || outside.match(QString::fromUtf8(file.readAll())).hasMatch()) return {};
     }
-    const double dpr = devicePixelRatioF();
+    const double dpr = m_export.isEmpty() ? devicePixelRatioF() : 2.5; // about 240 dots an inch on paper
     const QSize size = reader.size();
     const QSize shown = width < 0 || size.width() > width ? size.scaled(std::abs(width), size.height() * std::abs(width) / std::max(1, size.width()) + 1, Qt::KeepAspectRatio) : size;
     const bool scaled = !size.isEmpty() && (shown.width() * dpr < size.width() || path.endsWith(".svg", Qt::CaseInsensitive));
@@ -484,13 +583,14 @@ QPixmap MarkdownView::load(const QString &path, int width)
 
 QString MarkdownView::key(const Formula &formula) const
 {
-    return QStringList{formula.display ? "D" : "I", QString::number(document()->defaultFont().pointSizeF()), QString::number(devicePixelRatioF()), formula.tex}.join('\n');
+    return QStringList{formula.display ? "D" : "I", QString::number(document()->defaultFont().pointSizeF()), QString::number(density()), formula.tex}.join('\n');
 }
 
 // All new formulas in one run of pdfLaTeX, a page each, in the background.
 void MarkdownView::renderFormulas()
 {
     if (m_rendering || !m_directory.isValid()) return;
+    const PaperColours light(!m_export.isEmpty());
     // The document opens by itself, so its formulas may not reach files or define TeX anew.
     static const QRegularExpression unsafe(
         R"(\^\^|\\(?:input|include\w*|openin|openout|read|write|immediate|special|csname|catcode|scantokens|directlua|pdf\w*|usepackage|RequirePackage|documentclass|\w*IfFileExists|verbatiminput|lstinputlisting|import|ExplSyntaxOn|def|gdef|edef|xdef|let|loop|shipout|document|makeatletter|typeout|message|show\w*)(?![A-Za-z])|\{document\})");
@@ -529,7 +629,7 @@ void MarkdownView::renderFormulas()
     if (!tex.open(QIODevice::WriteOnly) || tex.write(source.toUtf8()) < 0) return;
     tex.close();
     m_rendering = true;
-    const double dpr = devicePixelRatioF();
+    const double dpr = density();
     auto finish = [this, keys, dpr, perPoint](const QList<double> &depths) // in points, below zero for one with an error
     {
         m_rendering = false;
@@ -552,7 +652,8 @@ void MarkdownView::renderFormulas()
             }
             m_pictures[keys[i]] = picture;
         }
-        if (!isHidden()) refresh();
+        if (!m_export.isEmpty()) finishExport();
+        else if (!isHidden()) refresh();
     };
     auto run = [this](const QString &program, const QStringList &arguments, std::function<void(const QString &)> done)
     {
@@ -580,6 +681,114 @@ void MarkdownView::renderFormulas()
         if (depths.isEmpty()) { finish({}); return; }
         run("pdftocairo", {"-png", "-transp", "-r", QString::number(72.27 * perPoint * dpr), "math.pdf", "page"}, [finish, depths](const QString &) { finish(depths); });
     });
+}
+
+QString MarkdownView::diagramKey(const QString &source) const { return QStringList{"M", lightTheme() || !m_export.isEmpty() ? "light" : "dark", source}.join('\n'); }
+
+// Mermaid blocks, one after the other, by mmdr where it is installed. It needs no browser and asks no other
+// computer for pictures, as mermaid-cli would for a document that names some.
+// shortcut: it draws at one size, so the picture is a little soft on a dense screen; its SVG needs more than Qt can show.
+void MarkdownView::drawDiagrams()
+{
+    if (m_drawing || !m_directory.isValid()) return;
+    const PaperColours light(!m_export.isEmpty());
+    QString source;
+    for (const QString &diagram : std::as_const(m_diagrams)) if (!m_pictures.contains(diagramKey(diagram))) { source = diagram; break; }
+    if (source.isNull()) return;
+    const QDir folder(m_directory.path() + "/diagram"); // not among the files of the formulas
+    if (!folder.mkpath(".")) return;
+    QFile::remove(folder.filePath("out.png"));
+    const auto colour = [](const char *name) { return themeColor(name).name(); };
+    QFile config(folder.filePath("config.json"));
+    if (!config.open(QIODevice::WriteOnly)) return;
+    // Named as Qt found it, for mmdr takes odd letters from any font when it does not know the first one.
+    const QString family = '"' + QFontInfo(document()->defaultFont()).family() + "\", Arial, Helvetica, \"Noto Sans\", \"DejaVu Sans\", sans-serif";
+    QJsonObject look{{"fontFamily", family}, {"fontSize", QFontInfo(document()->defaultFont()).pixelSize()}};
+    // Mermaid's own colours, as GitHub shows them, where the theme of mmdr has others.
+    for (const auto &[token, names] : {std::pair{"#0E1514", "background"}, {"#ECECFF", "primaryColor actorBkg"}, {"#9370DB", "primaryBorderColor actorBorder actorLine"},
+             {"#333333", "lineColor"}, {"#E8E8E8", "edgeLabelBackground"}})
+        for (const QString &name : QString(names).split(' ')) look.insert(name, colour(token));
+    config.write(QJsonDocument(QJsonObject{{"themeVariables", look}}).toJson());
+    config.close();
+    m_drawing = true;
+    auto *process = new QProcess(this);
+    process->setWorkingDirectory(folder.path());
+    const auto done = [this, process, folder, id = diagramKey(source)]
+    {
+        process->deleteLater();
+        m_drawing = false;
+        m_pictures[id].pixmap = QPixmap(folder.filePath("out.png")); // null for one it cannot draw, whose source stays
+        for (const QString &diagram : std::as_const(m_diagrams)) if (!m_pictures.contains(diagramKey(diagram))) { drawDiagrams(); return; }
+        if (!m_export.isEmpty()) finishExport();
+        else if (!isHidden()) refresh();
+    };
+    connect(process, &QProcess::finished, this, done);
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error)
+    {
+        if (error != QProcess::FailedToStart) return;
+        process->deleteLater(); // it is not installed: all stay as source
+        m_drawing = false;
+        for (const QString &diagram : std::as_const(m_diagrams)) m_pictures.insert(diagramKey(diagram), {});
+        if (!m_export.isEmpty()) finishExport();
+    });
+    QTimer::singleShot(10000, process, &QProcess::kill);
+    process->start(findProgram("mmdr"), {"-i", "-", "-o", "out.png", "-e", "png", "-c", "config.json", "-t", lightTheme() ? "default" : "dark"});
+    process->write(source.toUtf8() + '\n');
+    process->closeWriteChannel();
+}
+
+QRectF MarkdownView::codeBox(const std::pair<int, int> &blocks) const
+{
+    return codeBox(blocks, document(), QRectF(0, verticalScrollBar()->value(), viewport()->width(), viewport()->height()));
+}
+
+QRectF MarkdownView::codeBox(const std::pair<int, int> &blocks, const QTextDocument *document, const QRectF &area) const
+{
+    const auto first = document->findBlockByNumber(blocks.first), last = document->findBlockByNumber(blocks.second);
+    const auto *layout = document->documentLayout();
+    const double em = QFontInfo(document->defaultFont()).pixelSize(), scroll = area.top();
+    const QRectF top = layout->blockBoundingRect(first);
+    return QRectF(QPointF(top.left() + first.blockFormat().indent() * document->indentWidth() + first.blockFormat().leftMargin() - em, top.top() - em - scroll),
+        QPointF(area.width() - document->rootFrame()->frameFormat().rightMargin(), layout->blockBoundingRect(last).bottom() + em - scroll));
+}
+
+// The source of the Mermaid diagram this paragraph is, if it is one.
+QString MarkdownView::diagramIn(const QTextBlock &block)
+{
+    return block.begin().atEnd() ? QString() : block.begin().fragment().charFormat().stringProperty(diagramSource);
+}
+
+// The button that copies the code or the source of the diagram under the pointer.
+void MarkdownView::showCopy(const QPoint &at)
+{
+    auto blocks = m_code;
+    if (const auto block = cursorForPosition(at).block(); !diagramIn(block).isEmpty()) blocks.append({block.blockNumber(), block.blockNumber()});
+    for (const auto &code : std::as_const(blocks))
+    {
+        const QRect box = codeBox(code).toRect();
+        if (!box.contains(at)) continue;
+        if (m_copy->isVisible() && m_copied == code) return;
+        m_copied = code;
+        m_copy->setIcon(iconPixmap("doc_on_doc"));
+        m_copy->setStyleSheet(themed("QToolButton { background:#252B2A; border:1px solid #3F4947; border-radius:6px; padding:0; } QToolButton:hover { background:#324B48; }"));
+        m_copy->move(box.right() - m_copy->width() - 6, std::max(6, box.top() + 6));
+        m_copy->show();
+        m_copy->raise();
+        return;
+    }
+    m_copy->hide();
+}
+
+void MarkdownView::mouseMoveEvent(QMouseEvent *event)
+{
+    QTextBrowser::mouseMoveEvent(event);
+    if (!event->buttons()) showCopy(event->position().toPoint());
+}
+
+bool MarkdownView::viewportEvent(QEvent *event)
+{
+    if (event->type() == QEvent::Leave) m_copy->hide();
+    return QTextBrowser::viewportEvent(event);
 }
 
 QList<int> MarkdownView::headings() const
@@ -653,19 +862,26 @@ bool MarkdownView::showHeading(int line)
     return true;
 }
 
+// GitHub's names: lower case, without punctuation, dashes for spaces, -1 for a second one.
+QString MarkdownView::anchor(const QString &heading, QHash<QString, int> &seen)
+{
+    static const QRegularExpression punctuation(R"([^\p{L}\p{N}\p{M}_ -])");
+    QString name = heading.toLower().remove(punctuation).replace(' ', '-');
+    const QString first = name;
+    while (seen.contains(name)) name = first + '-' + QString::number(++seen[first]);
+    seen.insert(name, 0);
+    return name;
+}
+
 void MarkdownView::follow(const QUrl &url)
 {
     if (url.path().isEmpty() && url.scheme().isEmpty() && url.hasFragment())
     {
-        // GitHub's names: lower case, without punctuation, dashes for spaces, -1 for a second one.
         const QString wanted = url.fragment(QUrl::FullyDecoded).toLower();
         QHash<QString, int> seen;
         for (int number : headings())
         {
-            static const QRegularExpression punctuation(R"([^\p{L}\p{N}\p{M}_ -])");
-            QString name = document()->findBlockByNumber(number).text().toLower().remove(punctuation).replace(' ', '-');
-            if (const int again = seen[name]++) name += '-' + QString::number(again);
-            if (name != wanted) continue;
+            if (anchor(document()->findBlockByNumber(number).text(), seen) != wanted) continue;
             verticalScrollBar()->setValue(int(document()->documentLayout()->blockBoundingRect(document()->findBlockByNumber(number)).top()));
             return;
         }
@@ -687,6 +903,7 @@ void MarkdownView::setMargins(QTextDocument *document)
     format.setRightMargin(side);
     format.setTopMargin(22);
     format.setBottomMargin(40);
+    if (!m_export.isEmpty()) format.setMargin(paperMargin * paperUnit());
     document->rootFrame()->setFrameFormat(format);
 }
 
@@ -708,22 +925,29 @@ void MarkdownView::wheelEvent(QWheelEvent *event)
 
 void MarkdownView::paintEvent(QPaintEvent *event)
 {
-    // Behind the text: the boxes of code and callouts, the bars of quotations, the boxes of tasks.
     QPainter painter(viewport());
     if (m_editor->beside()) painter.fillRect(0, 0, 1, viewport()->height(), themeColor("#3F4947"));
+    paintBehind(painter, document(), QRectF(0, verticalScrollBar()->value(), viewport()->width(), viewport()->height()));
+    painter.end();
+    QTextBrowser::paintEvent(event);
+}
+
+// The boxes of code and callouts, the bars of quotations, the boxes of tasks.
+void MarkdownView::paintBehind(QPainter &painter, const QTextDocument *document, const QRectF &area) const
+{
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     painter.setPen(Qt::NoPen);
-    auto *layout = document()->documentLayout();
-    const auto root = document()->rootFrame()->frameFormat();
-    const double left = root.leftMargin(), right = viewport()->width() - root.rightMargin(), scroll = verticalScrollBar()->value(),
-        em = QFontInfo(document()->defaultFont()).pixelSize();
+    auto *layout = document->documentLayout();
+    const auto root = document->rootFrame()->frameFormat();
+    const double left = root.leftMargin(), right = area.width() - root.rightMargin(), scroll = area.top(),
+        em = QFontInfo(document->defaultFont()).pixelSize();
     const auto rectOf = [&](const QTextBlock &block) { return layout->blockBoundingRect(block).translated(0, -scroll); };
-    const auto shown = [&](const QRectF &rect) { return rect.bottom() >= 0 && rect.top() <= viewport()->height(); };
-    for (auto block = document()->begin(); block.isValid(); block = block.next())
+    const auto shown = [&](const QRectF &rect) { return rect.bottom() >= 0 && rect.top() <= area.height(); };
+    for (auto block = document->begin(); block.isValid(); block = block.next())
     {
         const auto format = block.blockFormat();
         QRectF rect = rectOf(block);
-        if (rect.top() > viewport()->height() + em * 2) break;
+        if (rect.top() > area.height() + em * 2) break;
         const int callout = format.intProperty(calloutProperty), quote = format.intProperty(QTextFormat::BlockQuoteLevel);
         if (callout > 0)
         {
@@ -732,7 +956,7 @@ void MarkdownView::paintEvent(QPaintEvent *event)
             painter.setBrush(calloutColor(callout));
             painter.drawRect(QRectF(QPointF(left, rect.top() - em * 0.5), QPointF(left + em * 0.25, rectOf(last).bottom() + em * 0.5)));
             const double size = em * 1.15;
-            painter.drawPixmap(QRectF(left + em * 1.25, rect.top() + (rect.height() - size) / 2, size, size), iconPixmap(callouts[callout - 1].icon, calloutColor(callout).name(), 24), {});
+            painter.drawPixmap(QRectF(left + em * 1.25, rect.top() + (rect.height() - size) / 2, size, size), iconPixmap(callouts[callout - 1].icon, calloutColor(callout).name(), m_export.isEmpty() ? 24 : 72), {});
         }
         else if (quote && !callout)
         {
@@ -784,11 +1008,7 @@ void MarkdownView::paintEvent(QPaintEvent *event)
     painter.setPen(themeColor("#3F4947"));
     for (const auto &[first, last] : std::as_const(m_code))
     {
-        const auto top = document()->findBlockByNumber(first);
-        const QRectF box(QPointF(rectOf(top).left() + top.blockFormat().indent() * document()->indentWidth() + top.blockFormat().leftMargin() - em, rectOf(top).top() - em),
-            QPointF(right, rectOf(document()->findBlockByNumber(last)).bottom() + em));
+        const QRectF box = codeBox({first, last}, document, area);
         if (shown(box)) painter.drawRoundedRect(box.toRect().toRectF().translated(0.5, 0.5), 6, 6);
     }
-    painter.end();
-    QTextBrowser::paintEvent(event);
 }
