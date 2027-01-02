@@ -4452,6 +4452,29 @@ void Tests::markdownFormulas()
     QTRY_COMPARE_WITH_TIMEOUT(view->toPlainText().count(QChar::ObjectReplacementCharacter), 3, 30000);
     for (const char *source : {"$\\nosuchmacro$", "$\\input{/etc/passwd}$", "$\\frac{1$"}) QVERIFY2(view->toPlainText().contains(source), source);
     QVERIFY(view->m_pictures.value(view->key(view->m_formulas.last())).pixmap.deviceIndependentSize().height() > 30);
+    // A long formula goes on in the next line and stays in its cell, as any picture does.
+    QImage wide(3000, 20, QImage::Format_RGB32);
+    wide.fill(Qt::red);
+    QTemporaryDir dir;
+    QVERIFY(wide.save(dir.filePath("wide.png")));
+    editor.setProperty("path", dir.filePath("a.md"));
+    const QString row = "|$\\mathrm{SSE}=5784.7926, s=0,5, f(a, b)=\\left(1, 2\\right), R^2_{a=1}=0.6564$|![w](" + dir.filePath("wide.png") + ")|$\\sqrt{12345678901234567890123456789}$|x|y|z|\n";
+    editor.setPlainText("|a|b|c|d|e|f|\n|-|-|-|-|-|-|\n" + row);
+    view->refresh();
+    QStringList sources;
+    for (const auto &formula : std::as_const(view->m_formulas)) sources << formula.source;
+    QCOMPARE(sources.mid(0, sources.size() - 1), QStringList({"$\\mathrm{SSE}=", "5784.7926,", " s=", "0,5,", " f(a, b)=", "\\left(1, 2\\right),", " R^2_{a=1}=", "0.6564$"}));
+    QTRY_VERIFY_WITH_TIMEOUT(!view->toPlainText().contains('$'), 30000);
+    int pictures = 0;
+    for (auto block = view->document()->begin(); block.isValid(); block = block.next())
+        for (auto it = block.begin(); !it.atEnd(); ++it)
+            if (const auto format = it.fragment().charFormat(); format.isImageFormat())
+            {
+                ++pictures;
+                view->document()->documentLayout()->blockBoundingRect(block);
+                QVERIFY(format.toImageFormat().width() <= block.layout()->lineAt(0).width() + 1);
+            }
+    QCOMPARE(pictures, 10);
 }
 
 void Tests::terminalPanel()
