@@ -3697,6 +3697,8 @@ void Tests::buildBoundaryCases()
     QVERIFY(BuildRunner::rootFile(chapter).isEmpty());
     BuildRunner runner;
     QSignalSpy done(&runner, &BuildRunner::finished);
+    QString said;
+    connect(&runner, &BuildRunner::output, this, [&](const QString &text) { said += text; });
     QVERIFY(!runner.start(chapter, engine));
     QCOMPARE(done.size(), 1);
     QVERIFY(!done.first().at(0).toBool());
@@ -3717,9 +3719,10 @@ void Tests::buildBoundaryCases()
         if (i == 1) QVERIFY(QDir(dir.filePath(".folitex-build")).removeRecursively());
         write(main, sources[i]);
         done.clear();
+        said.clear();
         QVERIFY(runner.start(main, engine));
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 12000);
-        QCOMPARE(done.first().at(0).toBool(), i < 2);
+        QVERIFY2(done.first().at(0).toBool() == (i < 2), qPrintable(said.right(3000)));
         QVERIFY(!runner.running());
         if (i < 2) QVERIFY(QFileInfo::exists(BuildRunner::pdfPath(main)));
         else
@@ -3727,7 +3730,7 @@ void Tests::buildBoundaryCases()
             QFile log(dir.filePath(".folitex-build/main file.log"));
             QVERIFY(log.open(QIODevice::ReadOnly));
             const QByteArray text = log.readAll();
-            QVERIFY2(text.contains(i == 2 ? "Undefined control sequence" : "folitex-audit-nonexistent-package"), qPrintable(text.right(1500)));
+            QVERIFY2(text.contains(i == 2 ? "Undefined control sequence" : "folitex-audit-nonexistent-package"), qPrintable(said.right(3000)));
         }
     }
 }
@@ -4965,7 +4968,7 @@ void Tests::markdownExtras()
     QImage drawing(40, 20, QImage::Format_ARGB32);
     drawing.fill(Qt::red);
     QVERIFY(drawing.save(bin.filePath("red.png")));
-    write(bin.filePath("mmdr"), QString("#!/bin/sh\nread -r first\n[ \"$first $1 $2 $3 $4\" = 'flowchart LR -i - -o out.png' ] && grep -q background config.json && cp '%1' \"$4\"\n").arg(bin.filePath("red.png")).toUtf8());
+    write(bin.filePath("mmdr"), QString("#!/bin/sh\nread -r first\n[ \"$first $1 $2 $3 $4\" = 'flowchart LR -i - -o out.png' ] && grep -q background config.json && grep -q 'sans-serif' config.json && [ \"$9 ${10}\" = '-t dark' ] && cp '%1' \"$4\"\n").arg(bin.filePath("red.png")).toUtf8());
     QVERIFY(QFile::setPermissions(bin.filePath("mmdr"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
     const QByteArray oldPath = qgetenv("PATH");
     qputenv("PATH", bin.path().toUtf8() + ':' + oldPath);
@@ -4997,6 +5000,13 @@ void Tests::markdownExtras()
     QTRY_VERIFY(point());
     QTest::mouseClick(copy, Qt::LeftButton);
     QCOMPARE(QApplication::clipboard()->text(), QString("a = 1\n  b"));
+#ifndef Q_OS_WIN
+    for (auto block = view->document()->begin(); block.isValid(); block = block.next())
+        if (!MarkdownView::diagramIn(block).isEmpty()) view->showCopy(view->cursorRect(QTextCursor(block)).center());
+    QVERIFY(copy->isVisible());
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(QApplication::clipboard()->text(), QString("flowchart LR\n  A --> B"));
+#endif
     // Fences shown as code keep their words; a view that is closed while a diagram is drawn does not hear of it.
     editor->setPlainText("Text\n\n    ~~~python\n    x\n    ~~~\n");
     view->refresh();

@@ -543,6 +543,11 @@ static const QHash<QString, Ink> &inkColors()
         {"#FFB4AB", {"#FF6961", "#D70015"}}, // error
         {"#CCA700", {"#F5B83D", "#C27400"}}, // warning
         {"#555555", {"#555555", "#555555"}},
+        // Mermaid diagrams: the themes "dark" and "default" of Mermaid
+        {"#ECECFF", {"#1F2020", "#ECECFF"}}, // box
+        {"#9370DB", {"#CCCCCC", "#9370DB"}}, // its border
+        {"#333333", {"#D3D3D3", "#333333"}}, // arrow
+        {"#E8E8E8", {"#585858", "#E8E8E8"}}, // behind the words on an arrow
         // Syntax: commands, names and math each have one hue
         {"#7FA8C9", {"#D79AC0", "#8A3A6B"}}, // command
         {"#B294BB", {"#D79AC0", "#8A3A6B"}}, // \begin, \end

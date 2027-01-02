@@ -79,6 +79,7 @@ private:
     void renderFormulas();
     QString diagramKey(const QString &source) const;
     void drawDiagrams();
+    static QString diagramIn(const QTextBlock &block);
     QRectF codeBox(const std::pair<int, int> &blocks) const; // on the viewport
     QRectF codeBox(const std::pair<int, int> &blocks, const QTextDocument *document, const QRectF &area) const;
     void showCopy(const QPoint &at);

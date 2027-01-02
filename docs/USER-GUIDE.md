@@ -165,8 +165,9 @@ Open a `.md` or `.markdown` file to read it as a formatted page.
 
 Formulas need `pdflatex`; without it they stay as source, and the status bar says so.
 
-Point at a code block on the page to copy it with the button in its corner. Blocks marked `mermaid`
-are drawn as diagrams when [mmdr](https://github.com/1jehuang/mermaid-rs-renderer) is installed
+Point at a code block or a diagram on the page to copy its source with the button in its corner. Blocks
+marked `mermaid` are drawn as diagrams, in the colours GitHub gives them, when
+[mmdr](https://github.com/1jehuang/mermaid-rs-renderer) is installed
 (on Arch `yay -S mmdr-bin`, elsewhere `cargo install mermaid-rs-renderer`); otherwise you see their source.
 
 While you write:

@@ -23,7 +23,7 @@
 #include <QWheelEvent>
 
 // What paintBehind draws: rules, callouts (1 and up), marks of items (0 a dot, 1 an open task, 2 a done one) and code inside a line.
-constexpr int ruleProperty = QTextFormat::UserProperty + 1, calloutProperty = ruleProperty + 1, itemProperty = ruleProperty + 2, codeProperty = ruleProperty + 3;
+constexpr int ruleProperty = QTextFormat::UserProperty + 1, calloutProperty = ruleProperty + 1, itemProperty = ruleProperty + 2, codeProperty = ruleProperty + 3, diagramSource = ruleProperty + 4;
 
 MarkdownView::MarkdownView(Editor *editor) : QTextBrowser(editor), m_editor(editor)
 {
@@ -47,7 +47,8 @@ MarkdownView::MarkdownView(Editor *editor) : QTextBrowser(editor), m_editor(edit
     connect(m_copy, &QToolButton::clicked, this, [this]
     {
         QStringList lines;
-        for (int i = m_copied.first; i <= m_copied.second; ++i) lines << document()->findBlockByNumber(i).text();
+        if (const QString source = diagramIn(document()->findBlockByNumber(m_copied.first)); !source.isEmpty()) lines << source;
+        else for (int i = m_copied.first; i <= m_copied.second; ++i) lines << document()->findBlockByNumber(i).text();
         QApplication::clipboard()->setText(lines.join('\n'));
         m_copy->setIcon(iconPixmap("checkmark"));
     });
@@ -484,7 +485,9 @@ void MarkdownView::placePictures(QTextDocument *document)
         }
         else if (name.startsWith(diagramScheme))
         {
-            picture = m_pictures.value(diagramKey(m_diagrams.value(name.mid(diagramScheme.size()).toInt())));
+            const QString source = m_diagrams.value(name.mid(diagramScheme.size()).toInt());
+            picture = m_pictures.value(diagramKey(source));
+            format.setProperty(diagramSource, source);
             auto middle = edit.blockFormat();
             middle.setAlignment(Qt::AlignHCenter);
             edit.setBlockFormat(middle);
@@ -512,7 +515,12 @@ void MarkdownView::placePictures(QTextDocument *document)
             continue;
         }
         double width = pixmap.deviceIndependentSize().width(), height = pixmap.deviceIndependentSize().height();
-        if (width > room) { height *= room / width; width = room; }
+        if (width > room)
+        {
+            height *= room / width;
+            width = room;
+            if (m_export.isEmpty()) pixmap = pixmap.scaledToWidth(qRound(room * devicePixelRatioF()), Qt::SmoothTransformation); // Qt would leave out thin lines
+        }
         // A picture is never divided between pages.
         if (const double tallest = (QPageSize(paperSize).size(QPageSize::Point).height() - 2 * paperMargin - 30) * paperUnit(); !m_export.isEmpty() && height > tallest) { width *= tallest / height; height = tallest; }
         if (math)
@@ -693,9 +701,14 @@ void MarkdownView::drawDiagrams()
     const auto colour = [](const char *name) { return themeColor(name).name(); };
     QFile config(folder.filePath("config.json"));
     if (!config.open(QIODevice::WriteOnly)) return;
-    config.write(QJsonDocument(QJsonObject{{"themeVariables", QJsonObject{{"background", colour("#0E1514")}, {"primaryColor", colour("#1F2624")}, {"primaryTextColor", colour("#DDE4E2")}, {"primaryBorderColor", colour("#899391")},
-        {"lineColor", colour("#899391")}, {"secondaryColor", colour("#161D1C")}, {"tertiaryColor", colour("#161D1C")}, {"edgeLabelBackground", colour("#0E1514")}, {"clusterBkg", colour("#161D1C")}, {"clusterBorder", colour("#3F4947")},
-        {"fontFamily", document()->defaultFont().family()}, {"fontSize", QFontInfo(document()->defaultFont()).pixelSize()}}}}).toJson());
+    // Named as Qt found it, for mmdr takes odd letters from any font when it does not know the first one.
+    const QString family = '"' + QFontInfo(document()->defaultFont()).family() + "\", Arial, Helvetica, \"Noto Sans\", \"DejaVu Sans\", sans-serif";
+    QJsonObject look{{"fontFamily", family}, {"fontSize", QFontInfo(document()->defaultFont()).pixelSize()}};
+    // Mermaid's own colours, as GitHub shows them, where the theme of mmdr has others.
+    for (const auto &[token, names] : {std::pair{"#0E1514", "background"}, {"#ECECFF", "primaryColor actorBkg"}, {"#9370DB", "primaryBorderColor actorBorder actorLine"},
+             {"#333333", "lineColor"}, {"#E8E8E8", "edgeLabelBackground"}})
+        for (const QString &name : QString(names).split(' ')) look.insert(name, colour(token));
+    config.write(QJsonDocument(QJsonObject{{"themeVariables", look}}).toJson());
     config.close();
     m_drawing = true;
     auto *process = new QProcess(this);
@@ -719,7 +732,7 @@ void MarkdownView::drawDiagrams()
         if (!m_export.isEmpty()) finishExport();
     });
     QTimer::singleShot(10000, process, &QProcess::kill);
-    process->start(findProgram("mmdr"), {"-i", "-", "-o", "out.png", "-e", "png", "-c", "config.json"});
+    process->start(findProgram("mmdr"), {"-i", "-", "-o", "out.png", "-e", "png", "-c", "config.json", "-t", lightTheme() ? "default" : "dark"});
     process->write(source.toUtf8() + '\n');
     process->closeWriteChannel();
 }
@@ -739,10 +752,18 @@ QRectF MarkdownView::codeBox(const std::pair<int, int> &blocks, const QTextDocum
         QPointF(area.width() - document->rootFrame()->frameFormat().rightMargin(), layout->blockBoundingRect(last).bottom() + em - scroll));
 }
 
-// The button that copies the code under the pointer.
+// The source of the Mermaid diagram this paragraph is, if it is one.
+QString MarkdownView::diagramIn(const QTextBlock &block)
+{
+    return block.begin().atEnd() ? QString() : block.begin().fragment().charFormat().stringProperty(diagramSource);
+}
+
+// The button that copies the code or the source of the diagram under the pointer.
 void MarkdownView::showCopy(const QPoint &at)
 {
-    for (const auto &code : std::as_const(m_code))
+    auto blocks = m_code;
+    if (const auto block = cursorForPosition(at).block(); !diagramIn(block).isEmpty()) blocks.append({block.blockNumber(), block.blockNumber()});
+    for (const auto &code : std::as_const(blocks))
     {
         const QRect box = codeBox(code).toRect();
         if (!box.contains(at)) continue;

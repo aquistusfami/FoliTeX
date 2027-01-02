@@ -19,7 +19,7 @@
   words makes a link. `[[` links another note and `:` suggests emoji. Headings are in the outline.
 - File → Export Markdown writes the page as a PDF, or as one HTML file with its pictures and formulas inside,
   ready to send or to put on a web server.
-- Code blocks have a copy button, and Mermaid diagrams are drawn when `mmdr` is installed.
+- Mermaid diagrams are drawn in GitHub's colours when `mmdr` is installed. Code blocks and diagrams have a copy button.
 
 ## 0.13.0 — 2027-01-01
 
