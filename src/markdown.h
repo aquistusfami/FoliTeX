@@ -72,6 +72,7 @@ private:
     void style(QTextDocument *document);
     void placePictures(QTextDocument *document);
     void setMargins(QTextDocument *document);
+    void fitCells(QTextDocument *document);
     QString localPath(const QString &name) const;
     QPixmap load(const QString &path, int width);
     QString htmlAsMarkdown(const QString &tag, QStringList &links);

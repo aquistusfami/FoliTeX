@@ -118,6 +118,43 @@ QString MarkdownView::htmlAsMarkdown(const QString &tag, QStringList &links)
     return blocks.contains(element) ? "\n\n" : element == "li" && !end ? "\n- " : element == "td" || element == "th" ? " " : "";
 }
 
+// The parts of a long formula in a line of text, which is a picture that could not go on in the next line: TeX
+// ends a line behind a relation or an operator outside brackets, and this also behind a comma.
+static QStringList lineParts(const QString &tex)
+{
+    static const QRegularExpression whole(R"(\\(?:over|atop|choose|color|displaystyle|textstyle|scriptstyle|scriptscriptstyle|bf|rm|it|sf|tt|cal|mathversion|boldmath)(?![A-Za-z]))"),
+        token(R"(\\(?:[A-Za-z]+|[\s\S])|\s+|[\s\S])"),
+        relation(R"(\A(?:[=<>]|\\(?:leq?|geq?|neq?|ll|gg|approx|equiv|sim|simeq|cong|propto|in|subseteq?|to|(?:long)?(?:left)?rightarrow|Rightarrow|Leftrightarrow|iff|implies|mapsto))\z)"),
+        operation(R"(\A(?:[-+]|\\(?:pm|mp|times|cdot|div|cup|cap|land|lor|wedge|vee))\z)");
+    if (tex.size() <= 20 || whole.match(tex).hasMatch()) return {tex}; // a switch would only hold for its part
+    QStringList parts, tokens;
+    for (auto it = token.globalMatch(tex); it.hasNext();) tokens << it.next().captured();
+    const auto joins = [&](const QString &text) { return relation.match(text).hasMatch() || operation.match(text).hasMatch(); };
+    int depth = 0, brackets = 0;
+    QString part, before; // the last token that is no space
+    for (int i = 0; i < tokens.size(); ++i)
+    {
+        const QString &now = tokens[i];
+        part += now;
+        if (now.trimmed().isEmpty()) continue;
+        if (now == "{" || now == "\\left" || now == "\\begin") ++depth;
+        else if (now == "}" || now == "\\right" || now == "\\end") --depth;
+        else if (now == "(" || now == "[") ++brackets;
+        else if (now == ")" || now == "]") brackets = std::max(0, brackets - 1);
+        int next = i + 1;
+        while (next < tokens.size() && tokens[next].trimmed().isEmpty()) ++next;
+        const bool operand = !before.isEmpty() && before != "^" && before != "_" && before != "\\not" && !joins(before) && before != ",";
+        const bool number = next == i + 1 && next < tokens.size() && tokens[next][0].isDigit() && !before.isEmpty() && before[0].isDigit(); // 0,5
+        if (!depth && !brackets && operand && next < tokens.size() && !relation.match(tokens[next]).hasMatch() && (now == "," || now == ";" ? !number : joins(now)))
+        {
+            parts << part;
+            part.clear();
+        }
+        before = now;
+    }
+    return parts << part;
+}
+
 // Front matter is left out, formulas become pictures, and GitHub's [!NOTE] the title of a callout.
 QString MarkdownView::prepared(QString text)
 {
@@ -204,8 +241,19 @@ QString MarkdownView::prepared(QString text)
         for (const char *name : {"display", "brackets", "inline", "round"}) tex += match.captured(name);
         static const QRegularExpression quoted(R"(\n[ \t]*(?:>[ \t]*)*)"); // the marks of a quotation around it
         tex.replace(quoted, "\n");
-        result += QString("![%1](%1)").arg(mathScheme + QString::number(m_formulas.size()));
-        m_formulas << Formula{match.captured().replace('\n', ' '), tex.trimmed(), display};
+        const QString source = match.captured().replace('\n', ' ');
+        QStringList parts{tex.trimmed()};
+        const qsizetype from = source.indexOf(parts.first());
+        if (!display && from > 0) parts = lineParts(parts.first());
+        for (int i = 0; i < parts.size(); ++i)
+        {
+            const bool end = i == parts.size() - 1;
+            QString shown = parts.size() == 1 ? source : parts[i];
+            if (parts.size() > 1 && !i) shown.prepend(source.left(from));
+            if (parts.size() > 1 && end) shown += source.mid(from + tex.trimmed().size());
+            result += QString("![%1](%1)").arg(mathScheme + QString::number(m_formulas.size()));
+            m_formulas << Formula{shown, parts[i] + (end ? "" : "{}"), display}; // {}: the space behind the sign stays
+        }
     }
     return result += QStringView(text).mid(last);
 }
@@ -244,7 +292,49 @@ QTextDocument *MarkdownView::build()
     style(next);
     placePictures(next);
     setMargins(next);
+    fitCells(next);
     return next;
+}
+
+// Qt lets a picture that is wider than its column go on over the next ones.
+void MarkdownView::fitCells(QTextDocument *document)
+{
+    QList<QTextTable *> tables;
+    for (auto it = document->rootFrame()->begin(); !it.atEnd(); ++it)
+        if (auto *table = qobject_cast<QTextTable *>(it.currentFrame())) tables << table;
+    if (tables.isEmpty()) return;
+    document->setTextWidth(m_export.isEmpty() ? viewport()->width() : QPageSize(paperSize).size(QPageSize::Point).width() * paperUnit());
+    for (int round = 0; round < 3; ++round) // a smaller picture can make its column narrower
+    {
+        struct Place { int position; double width; };
+        QList<Place> wide;
+        for (const auto *table : std::as_const(tables))
+            for (auto block = document->findBlock(table->firstPosition()); block.isValid() && block.position() <= table->lastPosition(); block = block.next())
+            {
+                document->documentLayout()->blockBoundingRect(block); // lays it out
+                if (!block.layout()->lineCount()) continue;
+                const double width = block.layout()->lineAt(0).width();
+                for (auto it = block.begin(); !it.atEnd(); ++it)
+                    if (const auto format = it.fragment().charFormat(); format.isImageFormat() && format.toImageFormat().width() > width + 0.5)
+                        for (int i = 0; i < it.fragment().length(); ++i) wide << Place{it.fragment().position() + i, width};
+            }
+        if (wide.isEmpty()) return;
+        for (const auto &[position, width] : std::as_const(wide))
+        {
+            QTextCursor edit(document);
+            edit.setPosition(position);
+            edit.setPosition(position + 1, QTextCursor::KeepAnchor);
+            auto format = edit.charFormat().toImageFormat();
+            const double factor = std::max(8.0, width) / format.width();
+            format.setWidth(format.width() * factor);
+            format.setHeight(format.height() * factor);
+            if (const int font = format.intProperty(QTextFormat::FontPixelSize)) format.setProperty(QTextFormat::FontPixelSize, std::max(1, int(font * factor)));
+            const QUrl name(format.name());
+            if (const auto pixmap = document->resource(QTextDocument::ImageResource, name).value<QPixmap>(); m_export.isEmpty() && !pixmap.isNull())
+                document->addResource(QTextDocument::ImageResource, name, pixmap.scaledToWidth(std::max(1, qRound(format.width() * devicePixelRatioF())), Qt::SmoothTransformation));
+            edit.setCharFormat(format);
+        }
+    }
 }
 
 void MarkdownView::refresh()
@@ -623,14 +713,14 @@ void MarkdownView::renderFormulas()
     source += "\\usepackage{amsmath,amssymb,xcolor}\n\\begin{document}\n\\def\\ink{\\color[HTML]{" + themeColor("#DDE4E2").name().mid(1).toUpper() + "}}\n"
         "\\pdfhorigin=0pt\\pdfvorigin=0pt\n"
         "\\def\\page{\\dimen0=\\dimexpr\\ht0+.5pt\\relax\\ht0=\\dimen0\\dimen2=\\dimexpr\\dp0+.5pt\\relax\\dp0=\\dimen2"
-        "\\pdfpagewidth=\\wd0\\pdfpageheight=\\dimexpr\\ht0+\\dp0\\relax\\shipout\\box0\\typeout{FOLITEX-END \\the\\dimen2}}\n" + body + "\\end{document}\n";
+        "\\pdfpagewidth=\\wd0\\pdfpageheight=\\dimexpr\\ht0+\\dp0\\relax\\shipout\\box0\\typeout{FOLITEX-END \\the\\dimen0}}\n" + body + "\\end{document}\n";
     for (const QString &file : QDir(m_directory.path()).entryList(QDir::Files)) QFile::remove(m_directory.filePath(file));
     QFile tex(m_directory.filePath("math.tex"));
     if (!tex.open(QIODevice::WriteOnly) || tex.write(source.toUtf8()) < 0) return;
     tex.close();
     m_rendering = true;
     const double dpr = density();
-    auto finish = [this, keys, dpr, perPoint](const QList<double> &depths) // in points, below zero for one with an error
+    auto finish = [this, keys, dpr, perPoint](const QList<double> &heights) // above the line, in points; below zero for one with an error
     {
         m_rendering = false;
         const QStringList pages = QDir(m_directory.path()).entryList({"page-*.png"}, QDir::Files, QDir::Name);
@@ -638,16 +728,18 @@ void MarkdownView::renderFormulas()
         {
             Picture picture;
             QPixmap pixmap;
-            if (depths.value(i, -1) >= 0 && pages.size() == depths.size() && pixmap.load(m_directory.filePath(pages[i])))
+            if (heights.value(i, -1) >= 0 && pages.size() == heights.size() && pixmap.load(m_directory.filePath(pages[i])))
             {
                 QFont font = document()->defaultFont();
-                const double depth = std::min(depths[i] * perPoint, pixmap.height() / dpr); // the log could claim anything
-                picture.font = QFontInfo(font).pixelSize() / 2;
+                const double whole = pixmap.height() / dpr, height = std::min(heights[i] * perPoint, whole), depth = whole - height; // the log could claim anything
+                const bool display = keys[i].startsWith('D');
+                picture.font = display ? QFontInfo(font).pixelSize() / 2 : QFontInfo(font).pixelSize() - 1; // in a line no lower than its text
+                const int above = display ? 0 : std::max(0, qRound((QFontMetricsF(font).ascent() - height) * dpr));
                 do font.setPixelSize(++picture.font); while (QFontMetrics(font).descent() < depth);
                 const int below = qRound((QFontMetrics(font).descent() - depth) * dpr);
-                picture.pixmap = QPixmap(pixmap.width(), pixmap.height() + below);
+                picture.pixmap = QPixmap(pixmap.width(), above + pixmap.height() + below);
                 picture.pixmap.fill(Qt::transparent);
-                QPainter(&picture.pixmap).drawPixmap(0, 0, pixmap);
+                QPainter(&picture.pixmap).drawPixmap(0, above, pixmap);
                 picture.pixmap.setDevicePixelRatio(dpr);
             }
             m_pictures[keys[i]] = picture;
@@ -672,14 +764,14 @@ void MarkdownView::renderFormulas()
     };
     run("pdflatex", {"-no-shell-escape", "-interaction=nonstopmode", "math.tex"}, [run, finish, perPoint, dpr](const QString &log)
     {
-        QList<double> depths;
+        QList<double> heights;
         static const QRegularExpression error(R"(^!)", QRegularExpression::MultilineOption);
         const QStringList parts = log.split("FOLITEX-START").mid(1);
         for (const QString &part : parts)
             if (part.contains("FOLITEX-END"))
-                depths << (error.match(part.section("FOLITEX-END", 0, 0)).hasMatch() ? -1 : part.section("FOLITEX-END ", 1).section("pt", 0, 0).toDouble());
-        if (depths.isEmpty()) { finish({}); return; }
-        run("pdftocairo", {"-png", "-transp", "-r", QString::number(72.27 * perPoint * dpr), "math.pdf", "page"}, [finish, depths](const QString &) { finish(depths); });
+                heights << (error.match(part.section("FOLITEX-END", 0, 0)).hasMatch() ? -1 : part.section("FOLITEX-END ", 1).section("pt", 0, 0).toDouble());
+        if (heights.isEmpty()) { finish({}); return; }
+        run("pdftocairo", {"-png", "-transp", "-r", QString::number(72.27 * perPoint * dpr), "math.pdf", "page"}, [finish, heights](const QString &) { finish(heights); });
     });
 }
 
