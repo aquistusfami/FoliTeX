@@ -1,6 +1,6 @@
 # Maintainer: aquistusfami
 pkgname=folitex
-pkgver=0.13.0
+pkgver=0.14.0
 pkgrel=1
 pkgdesc='Lean native LaTeX and Typst editor with a built-in PDF viewer and a coding-agent panel'
 arch=('x86_64' 'aarch64')
@@ -19,7 +19,7 @@ optdepends=('git: stage and commit from the Git panel'
             'openai-codex: Codex in the Agent panel'
             'gemini-cli: Gemini CLI in the Agent panel')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('a2dc33538609d11c38e54566f7a2abf6ad2d67c3b3d3d4eb11fd434889f6b2a5')
+sha256sums=('f91d0e656eb1cf0e505be5a586352dbc09a342752b9200b3daf3c42670fafed9')
 
 build() {
     cmake -S "FoliTeX-$pkgver" -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF -Wno-dev
