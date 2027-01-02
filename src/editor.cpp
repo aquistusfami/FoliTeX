@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "markdown.h"
 #include <QWheelEvent>
 #include <QScrollBar>
 #include <QTextBlock>
@@ -382,7 +383,7 @@ static ProjectRefs projectRefs(const QString &root, const QList<Editor *> &edito
 QList<ProjectSource> Editor::projectSources(bool *complete) const
 {
     const QString path = property("path").toString();
-    if (typst())
+    if (!latex())
     {
         if (complete) *complete = true;
         return {{path, toPlainText()}};
@@ -533,6 +534,12 @@ static const QHash<QString, Ink> &inkColors()
         {"#77C8C0", {"#4C9EFF", "#0068DB"}}, // accent hover
         {"#003733", {"#FFFFFF", "#FFFFFF"}}, // text on the accent
         {"#00504B", {"#2F8FFF", "#007AFF"}}, // checked box
+        // Callouts in Markdown: note, tip, important, warning, caution
+        {"#0A84FF", {"#0A84FF", "#007AFF"}},
+        {"#30D158", {"#30D158", "#248A3D"}},
+        {"#BF5AF2", {"#BF5AF2", "#8944AB"}},
+        {"#FF9F0A", {"#FF9F0A", "#C93400"}},
+        {"#FF453A", {"#FF453A", "#D70015"}},
         {"#FFB4AB", {"#FF6961", "#D70015"}}, // error
         {"#CCA700", {"#F5B83D", "#C27400"}}, // warning
         {"#555555", {"#555555", "#555555"}},
@@ -728,6 +735,71 @@ void Editor::setTypst(bool on)
     document()->findChild<QSyntaxHighlighter *>()->rehighlight();
 }
 
+void Editor::setMarkdown(bool on)
+{
+    if (on == markdown()) return;
+    document()->setProperty("markdown", on);
+    document()->findChild<QSyntaxHighlighter *>()->rehighlight();
+    if (!on) { setReading(false); setBeside(false); }
+}
+
+bool Editor::reading() const { return m_reader && !m_beside && !m_reader->isHidden(); }
+
+QRect Editor::pageRect() const
+{
+    return m_beside ? QRect(width() / 2, 0, width() - width() / 2, height()) : rect();
+}
+
+void Editor::setBeside(bool on)
+{
+    if (on == m_beside || (on && !markdown())) return;
+    setReading(false);
+    m_beside = on;
+    if (on)
+    {
+        if (!m_reader) m_reader = new MarkdownView(this);
+        m_reader->open(cursorForPosition(QPoint(0, 0)).blockNumber() + 1);
+    }
+    else m_reader->hide();
+    for (auto set : {&QAbstractScrollArea::setHorizontalScrollBarPolicy, &QAbstractScrollArea::setVerticalScrollBarPolicy}) (this->*set)(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    keepPlace([this] { updateGutterGeometry(); });
+    emit readingChanged();
+}
+
+void Editor::setReading(bool on)
+{
+    if (on == reading() || (on && !markdown())) return;
+    if (on)
+    {
+        setBeside(false);
+        if (!m_reader) m_reader = new MarkdownView(this);
+        m_completion->popup()->hide();
+        const bool focus = hasFocus();
+        m_reader->open(cursorForPosition(QPoint(0, 0)).blockNumber() + 1);
+        setFocusProxy(m_reader); // the keys scroll the page; the source stays as it is
+        if (focus) m_reader->setFocus();
+        for (auto set : {&QAbstractScrollArea::setHorizontalScrollBarPolicy, &QAbstractScrollArea::setVerticalScrollBarPolicy}) (this->*set)(Qt::ScrollBarAlwaysOff); // they would lie on the page
+    }
+    else
+    {
+        const bool focus = m_reader->hasFocus();
+        const int line = m_reader->line();
+        setFocusProxy(nullptr);
+        m_reader->hide();
+        for (auto set : {&QAbstractScrollArea::setHorizontalScrollBarPolicy, &QAbstractScrollArea::setVerticalScrollBarPolicy}) (this->*set)(Qt::ScrollBarAsNeeded);
+        if (focus) setFocus();
+        if (const auto block = document()->findBlockByNumber(line - 1); line && block.isValid())
+        {
+            setTextCursor(QTextCursor(block));
+            verticalScrollBar()->setValue(verticalScrollBar()->value() + cursorRect().top());
+        }
+    }
+    emit readingChanged();
+}
+
+// Block states of a Markdown file, clear of the bits LaTeX uses: an open code fence with its character and length, or front matter.
+constexpr int MarkdownFence = 1 << 20, MarkdownTilde = 1 << 21, MarkdownLength = 22, MarkdownFront = 1 << 29;
+
 bool rawText(const QTextBlock &block) { return modeBefore(block) == Verbatim; }
 
 // One line of Typst: part(from, to, kind) gets its comments, raw text, strings and formulas; the result is the
@@ -804,6 +876,7 @@ bool Editor::rawAt(int position) const
     const auto block = document()->findBlock(position);
     QString before = block.text().left(position - block.position());
     if (typst()) return typstAt(block, int(before.size())) & (TypstComment | TypstRaw | TypstString);
+    if (markdown()) return (std::max(0, block.previous().userState()) & MarkdownFence) || before.count('`') % 2;
     if (rawText(block)) return true;
     static const QRegularExpression verb(R"(\\(?:verb|lstinline(?:\[[^\]]*\])?)\*?([^A-Za-z\s*{\[]).*?(\1|$))"), begin(R"(\\begin\s*\{([^{}]+)\})");
     for (auto it = verb.globalMatch(before); it.hasNext();)
@@ -817,6 +890,84 @@ bool Editor::rawAt(int position) const
     return m.hasMatch() && verbatimEnvironments.contains(m.captured(1)) && !before.contains("\\end{" + m.captured(1));
 }
 bool dollarMathOpen(const QTextBlock &block) { return modeBefore(block) == InlineMath && !block.text().trimmed().isEmpty(); }
+
+void LatexHighlighter::highlightMarkdown(const QString &text)
+{
+    const Formats &f = formats();
+    const int n = int(text.size()), before = std::max(0, previousBlockState());
+    setCurrentBlockState(0);
+    static const QRegularExpression fence(R"(^[ >\t]*(`{3,}|~{3,})(.*)$)"), opening(R"(^[ >\t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$)"), front(R"(^(?:---|\.\.\.)\s*$)");
+    if ((before & MarkdownFront) || (currentBlock().blockNumber() == 0 && text.trimmed() == "---"))
+    {
+        setFormat(0, n, f.comment);
+        if (!(before & MarkdownFront) || !front.match(text).hasMatch()) setCurrentBlockState(MarkdownFront);
+        return;
+    }
+    const auto m = (before & MarkdownFence ? fence : opening).match(text);
+    if (before & MarkdownFence)
+    {
+        setFormat(0, n, f.key);
+        const bool closed = m.hasMatch() && m.captured(2).trimmed().isEmpty() && (m.captured(1)[0] == '~') == bool(before & MarkdownTilde)
+            && m.capturedLength(1) >= (before >> MarkdownLength & 0x3F);
+        if (!closed) setCurrentBlockState(before);
+        return;
+    }
+    if (m.hasMatch() && !m.captured(2).contains('`'))
+    {
+        setFormat(0, n, f.key);
+        setCurrentBlockState(MarkdownFence | (m.captured(1)[0] == '~' ? MarkdownTilde : 0) | std::min(int(m.capturedLength(1)), 0x3F) << MarkdownLength);
+        return;
+    }
+    static const QRegularExpression heading(R"(^ {0,3}#{1,6}(?:\s.*)?$)"), marker(R"(^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?=\s))?)?)");
+    if (heading.match(text).hasMatch()) { setFormat(0, n, f.heading); return; }
+    // The marks of a list in three colours by their level, as in Inkdrop.
+    const int mark = int(marker.match(text).capturedLength());
+    int indent = 0;
+    while (indent < n && text[indent] == ' ') ++indent;
+    setFormat(0, mark, indent < 2 ? f.command : indent < 4 ? f.key : f.environment);
+    static const QRegularExpression alert(R"(^[ \t]*(?:>[ \t]*)+\[!([A-Za-z]+)\]\s*$)"), done(R"(\[[xX]\]$)");
+    if (const auto m = alert.match(text); m.hasMatch())
+        if (const QColor colour = calloutColor(m.captured(1)); colour.isValid())
+        {
+            QTextCharFormat title;
+            title.setForeground(colour);
+            title.setFontWeight(QFont::Bold);
+            setFormat(0, n, title);
+            return;
+        }
+    static const QRegularExpression token(
+        R"((?<code>(`+)(?!`).+?(?<!`)\2(?!`))|(?<escape>\\[^\w\s])|(?<comment><!--.*?-->)|(?<math>\$\$.+?\$\$|(?<![\w$])\$[^\s$](?:[^$]*[^\s$])?\$(?![\d$])))"
+        R"(|!?\[(?<text>[^\]]*)\](?<url>\([^)]*\)|\[[^\]]*\])|(?<link><?https?://[^\s<>)]+>?)|(?<bold>(\*\*|__)(?=\S).+?(?<=\S)\g{10})|(?<italic>(?<![\w*])([*_])(?=[^\s*_]).*?(?<=[^\s*_])\g{12}(?![\w*])))");
+    for (auto it = token.globalMatch(text); it.hasNext();)
+    {
+        const auto part = it.next();
+        const auto paint = [&](const char *name, QTextCharFormat format) { if (part.hasCaptured(name)) setFormat(int(part.capturedStart(name)), int(part.capturedLength(name)), format); };
+        QTextCharFormat bold, italic;
+        bold.setFontWeight(QFont::Bold);
+        italic.setFontItalic(true);
+        QTextCharFormat code = f.key;
+        code.setBackground(themeColor("#1F2624"));
+        paint("code", code);
+        paint("comment", f.comment);
+        paint("math", f.math);
+        paint("text", f.environment);
+        paint("url", f.special);
+        paint("link", f.environment);
+        paint("bold", bold);
+        paint("italic", italic);
+    }
+    if (done.match(text.left(mark).trimmed()).hasMatch())
+    {
+        QTextCharFormat finished;
+        finished.setForeground(f.comment.foreground());
+        finished.setFontStrikeOut(true);
+        int from = mark;
+        while (from < n && text[from].isSpace()) ++from;
+        setFormat(from, n - from, finished);
+    }
+}
+
+bool Editor::fenceOpen(const QTextBlock &block) const { return std::max(0, block.userState()) & MarkdownFence; }
 
 void LatexHighlighter::highlightBlock(const QString &text)
 {
@@ -836,6 +987,7 @@ void LatexHighlighter::highlightBlock(const QString &text)
         }));
         return;
     }
+    if (document()->property("markdown").toBool()) { highlightMarkdown(text); return; }
     int state = std::max(0, previousBlockState());
     int depth = state & 0xFF, mode = (state >> 8) & 0xF, environment = (state >> 12) & 0xFF;
     // A blank line ends inline math (as in TeX) and resets bracket depth, so one stray $ or { only
@@ -1063,12 +1215,33 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     {
         if (QString(label) == "$")
         {
+            // Marks for Markdown only.
+            for (const auto &[icon, name, mark] : {std::tuple{"strikethrough", "Strikethrough", "~~\u2022~~"}, {"link", "Link", "[\u2022](\u2022)"}, {"", "Heading: # to ###", "#"},
+                     {"text_quote", "Quote", ">"}, {"list_bullet", "List", "-"}, {"checkmark_square", "Task list", "- [ ]"}})
+            {
+                auto *button = new QToolButton;
+                button->setProperty("only", "markdown");
+                if (*icon) button->setIcon(QIcon(iconPixmap(icon)));
+                else button->setText("H");
+                button->setToolTip(name);
+                button->setAccessibleName(name);
+                button->setFocusPolicy(Qt::NoFocus);
+                connect(button, &QToolButton::clicked, this, [this, mark = QString::fromUtf8(mark)]
+                {
+                    m_selectionBar->hide();
+                    m_barUsed.start();
+                    if (mark.contains(QChar(0x2022))) insertTemplate(mark); else markLines(mark);
+                    setFocus();
+                });
+                barLayout->addWidget(button);
+            }
             auto *divider = new QFrame;
             divider->setFixedWidth(1);
             divider->setStyleSheet(themed("background:#3F4947;"));
             barLayout->addWidget(divider);
         }
         auto *button = new QToolButton;
+        if (QString(label) == "e") button->setProperty("only", "source"); // Markdown has one slanted style
         button->setText(label);
         button->setToolTip(tip);
         button->setAccessibleName(tip);
@@ -1109,6 +1282,11 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
     m_selectionBar->hide();
     connect(this, &QTextEdit::selectionChanged, this, [this] { if (!textCursor().hasSelection()) m_selectionBar->hide(); });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, m_selectionBar, &QWidget::hide);
+    auto *follow = new QTimer(this); // the page beside the source scrolls with it
+    follow->setSingleShot(true);
+    follow->setInterval(40);
+    connect(follow, &QTimer::timeout, this, [this] { if (m_beside) m_reader->showLine(cursorForPosition(QPoint(0, 0)).blockNumber() + 1); });
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, follow, [this, follow] { if (m_beside && !follow->isActive()) follow->start(); });
     refreshGutter();
     updateHighlights();
     texTreeLoad(); // starts reading TeX Live's file lists in the background
@@ -1136,8 +1314,9 @@ void Editor::complete(const QString &text)
     if (cursor.hasSelection() || !cursor.block().text().left(cursor.positionInBlock()).endsWith(prefix)) return; // the text changed under the list
     cursor.beginEditBlock(); // one undo gives back what was typed
     auto step = qScopeGuard([this, cursor, top = verticalScrollBar()->value()]() mutable { cursor.endEditBlock(); keepView(top); });
-    cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, prefix.size());
+    cursor.setPosition(cursor.position() - int(prefix.size()), QTextCursor::KeepAnchor); // not by characters: an emoji is one of two units
     cursor.removeSelectedText();
+    if (markdown()) { completeMarkdown(cursor, text); return; }
     if (m_context != Context::Command)
     {
         // Within a name the rest of it is replaced too.
@@ -1192,6 +1371,16 @@ void Editor::complete(const QString &text)
 void Editor::insertTemplate(QString text)
 {
     m_completion->popup()->hide();
+    if (markdown())
+    {
+        // Formulas are LaTeX here too; only the commands for text have marks of their own.
+        static const QHash<QString, QString> templates{
+            {"\\textbf{•}", "**•**"}, {"\\textit{•}", "*•*"}, {"\\emph{•}", "*•*"}, {"\\underline{•}", "<u>•</u>"}, {"\\texttt{•}", "`•`"},
+            {"\\\\\n", "\\\n"}, {"\\[\n    •\n\\]", "$$\n•\n$$"}, {"\\begin{equation}\n    •\n\\end{equation}", "$$\n•\n$$"},
+            {"\\begin{figure}[ht]\n" + figure("•") + "\n\\end{figure}", "![•](•)"}, {"\\item ", "- "}};
+        text = templates.value(text, text);
+        if (text.startsWith("\\text") || text.startsWith("\\begin")) { emit notice("That command is for LaTeX files"); return; }
+    }
     if (typst())
     {
         static const QHash<QString, QString> templates{
@@ -1311,7 +1500,7 @@ void Editor::closeEnvironment()
 {
     const QString text = toPlainText();
     auto cursor = textCursor();
-    if (typst()) { emit notice("That command is for LaTeX files"); return; }
+    if (!latex()) { emit notice("That command is for LaTeX files"); return; }
     const QString closing = closingFor(text.left(cursor.position()));
     if (closing.isEmpty()) return;
     // Already closed further on: step past that instead of closing it twice.
@@ -1373,7 +1562,7 @@ void Editor::updateCompletion(bool request)
 {
     auto cursor = textCursor();
     QString before = cursor.block().text().left(cursor.positionInBlock());
-    if (!request && rawAt(cursor.position())) { m_completion->popup()->hide(); return; }
+    if (!request && !markdown() && rawAt(cursor.position())) { m_completion->popup()->hide(); return; }
     static const QRegularExpression environment(R"(\\begin\{([A-Za-z*]*)$)");
     static const QRegularExpression reference(R"(\\[A-Za-z]*ref\*?\{(?:[^{}]*,)?\s*([^{},]*)$)");
     static const QRegularExpression citation(R"(\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{(?:[^{}]*,)?\s*([^{},\s]*)$)");
@@ -1382,10 +1571,10 @@ void Editor::updateCompletion(bool request)
     static const QRegularExpression documentClass(R"(\\documentclass(?:\[[^\]]*\])?\{([^{},\s]*)$)");
     static const QRegularExpression command(R"(\\[A-Za-z@]*$)");
     // Open tabs form the project: their macros, environments, labels and .bib folders are offered.
-    auto editors = window()->findChildren<Editor *>();
+    auto editors = markdown() ? QList<Editor *>() : window()->findChildren<Editor *>();
     if (!editors.contains(this)) editors << this;
     // Tabs of another project would offer labels and keys this one does not have.
-    if (const QString own = property("path").toString(); !own.isEmpty())
+    if (const QString own = property("path").toString(); !own.isEmpty() && !markdown())
     {
         const QString root = BuildRunner::rootFile(own);
         editors.removeIf([&](Editor *editor)
@@ -1445,7 +1634,13 @@ void Editor::updateCompletion(bool request)
             all += curatedPackages().contains(name) ? curatedPackages().value(name).*list : scannedPackage(name).*list;
         return all;
     };
-    if (typst())
+    QString prefix;
+    if (markdown())
+    {
+        words = markdownWords(before, prefix);
+        if (words.isEmpty()) { m_completion->popup()->hide(); return; }
+    }
+    else if (typst())
     {
         static const QRegularExpression code(R"(#[-\w]*$)");
         match = code.match(before);
@@ -1527,13 +1722,14 @@ void Editor::updateCompletion(bool request)
         for (QChar &c : key) c = c == '{' ? QChar(1) : c == '*' ? QChar(2) : QString("[(<").contains(c) ? QChar(3) : c; // \\sqrt{} before \\sqrt[]{}
         return key;
     };
-    std::sort(words.begin(), words.end(), [&name](const QString &a, const QString &b) { return name(a) < name(b); });
+    if (!markdown()) std::sort(words.begin(), words.end(), [&name](const QString &a, const QString &b) { return name(a) < name(b); });
     if (m_context == Context::Reference && match.captured().contains("eqref")) // equations first
         std::stable_partition(words.begin(), words.end(), [](const QString &label) { return label.startsWith("eq"); });
     words.removeDuplicates();
     auto *model = static_cast<QStringListModel *>(m_completion->model());
     if (model->stringList() != words) model->setStringList(words);
-    m_completion->setCompletionPrefix(match.captured(match.lastCapturedIndex()));
+    m_completion->setCaseSensitivity(markdown() ? Qt::CaseInsensitive : Qt::CaseSensitive);
+    m_completion->setCompletionPrefix(markdown() ? prefix : match.captured(match.lastCapturedIndex()));
     if (!m_completion->completionCount())
     {
         m_completion->popup()->hide();
@@ -1547,14 +1743,16 @@ void Editor::updateCompletion(bool request)
     auto *matches = m_completion->completionModel();
     for (int row = 0; row < std::min(matches->rowCount(), 200); ++row)
         width = std::max(width, metrics.horizontalAdvance(matches->index(row, 0).data().toString()));
-    rect.setWidth(width + popup->verticalScrollBar()->sizeHint().width() + 36);
+    rect.setWidth(width + popup->verticalScrollBar()->sizeHint().width() + 46);
     m_completion->complete(rect);
     popup->resize(popup->width(), popup->height() + 8); // the style sheet's padding, which QCompleter leaves out
-    popup->setCurrentIndex(m_completion->completionModel()->index(0, 0));
+    // Behind a bare ``` nothing is chosen yet, so that Enter starts the code.
+    popup->setCurrentIndex(m_context == Context::Language && prefix.isEmpty() ? QModelIndex() : m_completion->completionModel()->index(0, 0));
 }
 
 void Editor::keyPressEvent(QKeyEvent *event)
 {
+    if (reading() || (m_reader && m_reader->hasFocus())) { event->ignore(); return; } // what the page does not use is not for the source
     if (event->key() == Qt::Key_Tab && event->modifiers() == Qt::ShiftModifier)
     {
         // Some input methods and virtual keyboards send Shift+Tab as it is, and it would type a tab.
@@ -1568,7 +1766,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
     if (!m_changed.isNull()) { m_changed = QTextCursor(); updateHighlights(); }
     const bool enter = event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return;
     // A command typed to its end has nothing to complete: Enter and Tab mean themselves.
-    if (m_completion->popup()->isVisible() && (enter || event->key() == Qt::Key_Tab) && m_context == Context::Command
+    if (m_completion->popup()->isVisible() && (enter || event->key() == Qt::Key_Tab) && (m_context == Context::Command || (markdown() && m_context != Context::Slash && m_context != Context::Alert))
         && m_completion->popup()->currentIndex().data().toString() == m_completion->completionPrefix())
         m_completion->popup()->hide();
     // Shift+Enter, Shift+Tab, undo and redo are for the text, not for the suggestions.
@@ -1591,22 +1789,22 @@ void Editor::keyPressEvent(QKeyEvent *event)
     // move the item one level. What cannot move stays; elsewhere they indent.
     if (lines && (tab || event->key() == Qt::Key_Backtab))
     {
-        if (tab ? !nestItem() : !unnestItem()) shiftLines(!tab);
+        if (!shiftItems(!tab) && (tab ? !nestItem() : !unnestItem())) shiftLines(!tab);
         return;
     }
     if (event->key() == Qt::Key_Backtab)
     {
         const bool first = m_placeholder == 0 && m_placeholders.first().block() == selection.block();
-        if (jumpPlaceholder(-1) || jumpCell(-1) || unnestItem() || first || inItem()) return;
+        if (jumpPlaceholder(-1) || editTable(TableStep::PreviousCell) || shiftItems(true) || jumpCell(-1) || unnestItem() || first || inItem()) return;
         shiftLines(true);
         return;
     }
     if (tab)
     {
         if (jumpPlaceholder(1)) { dropSecondEnd(); return; }
-        if (jumpCell(1) || nestItem() || inItem()) return;
-        static const QRegularExpression typstItem(R"(^\s*[-+]\s)");
-        if (typst() && typstItem.match(selection.block().text()).hasMatch()) { shiftLines(false); return; }
+        if (editTable(TableStep::NextCell) || shiftItems(false) || jumpCell(1) || nestItem() || inItem()) return;
+        static const QRegularExpression typstItem(R"(^\s*[-+]\s)"), markdownItem(R"(^\s*(?:[-+*]|\d+[.)])\s)");
+        if (!latex() && (markdown() ? markdownItem : typstItem).match(selection.block().text()).hasMatch()) { shiftLines(false); return; }
         // Up to the next multiple of four columns, as in VS Code.
         int column = selection.selectionStart() - document()->findBlock(selection.selectionStart()).position();
         selection.beginEditBlock();
@@ -1621,8 +1819,9 @@ void Editor::keyPressEvent(QKeyEvent *event)
     const bool raw = rawAt(cursor.selectionStart());
     if (typed.size() == 1 && !raw && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)))
     {
-        if (typed == "$" && typeDollar()) return;
-        if (typed == "\"" && cursor.hasSelection() && !typst()) { insertTemplate("``\u2022''"); return; }
+        if (surround(typed[0])) return;
+        if (typed == "$" && !markdown() && typeDollar()) return;
+        if (typed == "\"" && cursor.hasSelection() && latex()) { insertTemplate("``\u2022''"); return; }
         if (typeDelimiter(typed[0])) return;
         // A half-open interval: [0,1) takes the place of the ] written ahead.
         if (mixedInterval(typed[0], next))
@@ -1656,7 +1855,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
             return;
         }
     }
-    if (event->key() == Qt::Key_Backspace && !event->modifiers() && !cursor.hasSelection() && previous == '$' && next == '$'
+    if (event->key() == Qt::Key_Backspace && !event->modifiers() && !raw && !markdown() && !cursor.hasSelection() && previous == '$' && next == '$'
         && mathAtCursor() && !escaped(document(), cursor.position() - 1))
     {
         cursor.beginEditBlock();
@@ -1665,7 +1864,7 @@ void Editor::keyPressEvent(QKeyEvent *event)
         cursor.endEditBlock();
         return;
     }
-    if (event->key() == Qt::Key_Backspace && !event->modifiers() && (dropEmptyItem() || dropEmptyPair())) { m_completion->popup()->hide(); return; }
+    if (event->key() == Qt::Key_Backspace && !event->modifiers() && (dropEmptyMark() || dropEmptyItem() || dropEmptyPair())) { m_completion->popup()->hide(); return; }
     if (event->key() == Qt::Key_Backspace && !event->modifiers() && !raw && !cursor.hasSelection()
         && opening.indexOf(previous) >= 0 && closing.indexOf(next) == opening.indexOf(previous) && !escaped(document(), cursor.position() - 1))
     {
@@ -1678,9 +1877,9 @@ void Editor::keyPressEvent(QKeyEvent *event)
     }
     // Enter: the next item of a list. Shift+Enter: a new line in the item, the next row of a table.
     const bool plainEnter = enter && !(event->modifiers() & ~Qt::KeypadModifier), shiftEnter = enter && (event->modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
-    if (plainEnter && (enterBlock() || breakAfterRow() || nextItem() || nextTypstItem())) { m_completion->popup()->hide(); return; }
-    if (shiftEnter && (nextRow() || enterBlock())) return;
-    if (static const QRegularExpression label(R"(^\s*\\item\s*\[[^\]]*$)"); shiftEnter && !cursor.hasSelection() && !typst())
+    if (plainEnter && (editTable(TableStep::Down) || enterMarkdown() || enterBlock() || breakAfterRow() || nextItem() || nextTypstItem())) { m_completion->popup()->hide(); return; }
+    if (shiftEnter && (editTable(TableStep::AddRow) || nextRow() || enterBlock())) return;
+    if (static const QRegularExpression label(R"(^\s*\\item\s*\[[^\]]*$)"); shiftEnter && !cursor.hasSelection() && latex())
     {
         // In the label of an item the line breaks behind the label, not inside its brackets.
         const int close = int(cursor.block().text().indexOf(']', cursor.positionInBlock()));
@@ -1699,8 +1898,8 @@ void Editor::keyPressEvent(QKeyEvent *event)
         static const QRegularExpression indentation(R"(^\s*)");
         QString indent = indentation.match(startBlock.text()).captured();
         indent.truncate(posInBlock);
-        static const QRegularExpression opens(R"(\\begin\s*\{(?!document)[^{}]+\}[^\\]*$)"), typstItem(R"(^\s*(?:[-+]|\d+\.)\s+)");
-        if (typst()) { if (const auto item = typstItem.match(startBlock.text()); item.hasMatch() && shiftEnter && posInBlock >= item.capturedLength()) indent = QString(item.capturedLength(), ' '); }
+        static const QRegularExpression opens(R"(\\begin\s*\{(?!document)[^{}]+\}[^\\]*$)"), typstItem(R"(^\s*(?:[-+]|\d+\.)\s+)"), markdownItem(R"(^\s*(?:[-+*]|\d+[.)])\s+)");
+        if (!latex()) { if (const auto item = (markdown() ? markdownItem : typstItem).match(startBlock.text()); item.hasMatch() && shiftEnter && posInBlock >= item.capturedLength()) indent = QString(item.capturedLength(), ' '); }
         else if (!raw && opens.match(codeOf(startBlock.text().left(posInBlock))).hasMatch()) indent += indentUnit(startBlock);
         cursor.insertText("\n" + indent);
         setTextCursor(cursor);
@@ -1770,6 +1969,7 @@ bool Editor::moveAtEdges(QKeyEvent *event)
 // Vietnamese and other input methods write without key presses.
 void Editor::inputMethodEvent(QInputMethodEvent *event)
 {
+    if (reading() || (m_reader && m_reader->hasFocus())) { event->ignore(); return; }
     const bool writes = !event->commitString().isEmpty() || !event->preeditString().isEmpty();
     if (writes)
     {
@@ -1821,7 +2021,7 @@ void Editor::updateGutterGeometry()
 {
     int width = gutterWidth();
     m_gutter->setAttribute(Qt::WA_Hover); // repaints for the fold arrows, shown while the pointer is over the gutter
-    setViewportMargins(width, 0, 0, 0);
+    setViewportMargins(width, 0, m_beside ? pageRect().width() : 0, 0);
     auto area = contentsRect();
     m_gutter->setGeometry(area.left(), area.top(), width, area.height());
 }
@@ -1831,9 +2031,11 @@ void Editor::resizeEvent(QResizeEvent *event)
     // Not event->oldSize(): it is empty for a tab resized while another was shown.
     const bool first = m_shownHeight <= 0;
     const View place = first ? View{} : view(m_shownHeight);
+    if (m_beside) setViewportMargins(gutterWidth(), 0, pageRect().width(), 0);
     QTextEdit::resizeEvent(event);
     auto area = contentsRect();
     m_gutter->setGeometry(area.left(), area.top(), gutterWidth(), area.height());
+    if (m_reader) m_reader->setGeometry(pageRect());
     if (!first) putView(place);
     m_shownHeight = viewport()->height();
 }
@@ -2040,6 +2242,7 @@ void Editor::setEditorFont(const QFont &font)
     const View place = view();
     auto step = qScopeGuard([this, place] { putView(place); });
     setFont(font);
+    if (reading()) m_reader->refresh();
     setTabStopDistance(QFontMetricsF(font).horizontalAdvance(' ') * 4);
     updateGutterGeometry();
     if (document()->isRedoAvailable())
@@ -2238,6 +2441,9 @@ void Editor::showSelectionBar()
     // A double-clicked command name is code, not text to format.
     if (cursor.selectionStart() > 0 && document()->characterAt(cursor.selectionStart() - 1) == '\\' && !cursor.selectedText().contains(' ')) { m_selectionBar->hide(); return; }
     const QRect line = cursorRect(start);
+    for (auto *button : m_selectionBar->findChildren<QToolButton *>())
+        if (const QString only = button->property("only").toString(); !only.isEmpty()) button->setVisible((only == "markdown") == markdown());
+    m_selectionBar->layout()->activate();
     m_selectionBar->adjustSize();
     int x = std::clamp(line.left() - 8, 4, std::max(4, viewport()->width() - m_selectionBar->width() - 4));
     int y = line.top() - m_selectionBar->height() - 6;
@@ -2380,7 +2586,7 @@ static QPixmap previewPixmap(const QString &path, double scale, double dpr)
 
 QPixmap Editor::preview(int position)
 {
-    if (typst()) return {};
+    if (!latex()) return {}; // a Markdown page sets its formulas itself, with TeX kept from files
     QString formula = mathAt(position);
     QString image = formula.isEmpty() ? imageAt(position) : QString();
     if (formula.isEmpty() && image.isEmpty()) return {};
@@ -2475,8 +2681,29 @@ void Editor::renderPreview(const QString &key, const QString &source, const QStr
     });
 }
 
-QList<OutlineEntry> Editor::outline(const QString &text, bool typst)
+QList<OutlineEntry> Editor::outline(const QString &text, bool typst, bool markdown)
 {
+    if (markdown)
+    {
+        QList<OutlineEntry> result;
+        static const QRegularExpression fence(R"(^[ >\t]*(`{3,}|~{3,})(.*)$)"), opening(R"(^[ >\t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$)"), heading(R"(^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$)"),
+            under(R"(^ {0,3}(=+|-+)\s*$)"), plain(R"(^ {0,3}(?![#>|=\s]|[-+*]\s|\d+[.)]\s|-+\s*$))"), marks(R"([*_`]+|!?\[([^\]]*)\]\([^)]*\))");
+        const QStringList lines = text.split('\n');
+        QString open;
+        bool front = lines.first().trimmed() == "---" && lines.indexOf("---", 1) > 0;
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            if (front) { front = i == 0 || lines[i].trimmed() != "---"; continue; }
+            const auto f = (open.isEmpty() ? opening : fence).match(lines[i]);
+            if (!open.isEmpty()) { if (f.hasMatch() && f.captured(1).startsWith(open) && f.captured(2).trimmed().isEmpty()) open.clear(); continue; }
+            if (f.hasMatch()) { open = f.captured(1); continue; }
+            if (const auto m = heading.match(lines[i]); m.hasMatch())
+                result.append({OutlineEntry::Section, int(m.capturedLength(1)), i + 1, m.captured(2).replace(marks, "\\1")});
+            else if (const auto u = under.match(lines[i]); u.hasMatch() && i > 0 && plain.match(lines[i - 1]).hasMatch())
+                result.append({OutlineEntry::Section, u.captured(1)[0] == '=' ? 1 : 2, i, lines[i - 1].trimmed().replace(marks, "\\1")});
+        }
+        return result;
+    }
     if (typst)
     {
         QList<OutlineEntry> result;
@@ -2556,6 +2783,11 @@ void Editor::applyWrapIndent()
             else if (ch == ' ') width += metrics.horizontalAdvance(' ');
             else break;
         }
+        if (markdown())
+        {
+            static const QRegularExpression mark(R"(^\s*\K(?:>\s*)*(?:(?:[-+*]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)?)");
+            width += metrics.horizontalAdvance(mark.match(block.text()).captured());
+        }
         width = std::min(width, cap);
         // 111% of the font's own spacing, about 1.55 em as in the design; set here with the indent so each block is touched once.
         if (qAbs(block.blockFormat().leftMargin() - width) < 0.01 && block.blockFormat().lineHeight() == 111) continue;
@@ -2603,7 +2835,8 @@ void Editor::contextMenuEvent(QContextMenuEvent *event)
         if (action->objectName() == "edit-redo") { action->disconnect(); connect(action, &QAction::triggered, this, &Editor::redoText); }
     }
     const QString copied = QApplication::clipboard()->text();
-    if (!typst() && !copied.isEmpty()) menu->addAction("Paste as LaTeX\tCtrl+Shift+V", this, [this, copied] { pasteAsLatex(copied); });
+    if (latex() && !copied.isEmpty()) menu->addAction("Paste as LaTeX\tCtrl+Shift+V", this, [this, copied] { pasteAsLatex(copied); });
+    addTableMenu(menu.get());
     menu->addSeparator();
     auto *wrap = menu->addAction("Word wrap\tAlt+Z");
     wrap->setCheckable(true);
@@ -2832,6 +3065,8 @@ bool Editor::definitionAt(QString &path, int &line) const
 
 void Editor::goToLine(int line, int column)
 {
+    if (reading() && m_reader->showHeading(line)) return;
+    setReading(false);
     auto block = document()->findBlockByNumber(std::max(0, line - 1));
     if (!block.isValid()) return;
     m_smooth->stop();
@@ -2857,6 +3092,7 @@ int Editor::lineNumber() const { return textCursor().blockNumber() + 1; }
 
 void Editor::toggleComment()
 {
+    if (markdown()) { commentMarkdown(); return; }
     const QString marker = typst() ? "//" : "%";
     auto cursor = textCursor();
     const auto [first, last] = selectedLines();

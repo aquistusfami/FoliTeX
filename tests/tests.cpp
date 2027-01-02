@@ -1,4 +1,5 @@
 #include "window.h"
+#include "markdown.h"
 #include "gitpanel.h"
 #include "live.h"
 #include <QTcpServer>
@@ -108,6 +109,11 @@ private slots:
     void sessionRestore();
     void projectReferences();
     void mathAndImagePreview();
+    void markdownReading();
+    void markdownSource();
+    void markdownFormulas();
+    void markdownTyping();
+    void markdownBeside();
     void presentation();
     void folding();
     void syntaxColors();
@@ -137,6 +143,7 @@ private slots:
     void buildFailureEmptyProblemsState();
     void panelMaximizeAndRestore();
     void agentPanel();
+    void terminalPanel();
     void agentTerminal();
     void windowsAgentTerminal();
     void windowsPortableUpdate();
@@ -4310,6 +4317,451 @@ void Tests::enterAutoIndentCapAndFoldedHeader()
 QTEST_MAIN(Tests)
 #include "tests.moc"
 
+void Tests::markdownReading()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("notes.md");
+    const QByteArray source = "---\ntitle: secret\n---\n# First *one*\n\nPrices are $5 and $10.\n\n"
+        "<p align=\"center\"><img src=\"http://folitex.invalid/a.png\" alt=\"Logo\"></p>\n<!-- hidden -->\n\nAfter the tags<br>and more.\n\n"
+        "```sh\n# not a heading, $x$\n```\n\n> [!TIP]\n> Advice\n\n- [x] done\n- open\n\n| a | b |\n|---|---|\n| cell | `code` |\n\n"
+        + QByteArray("Filler paragraph.\n\n").repeated(80) + "## Last one\n\n[up](#first-one) ![](//folitex.invalid/share/b.png)\n";
+    write(path, source);
+    write(dir.filePath("other.txt"), "other\n");
+    QSettings().remove("markdownView");
+    Window window;
+    window.resize(1200, 800);
+    window.show();
+    QVERIFY(window.openSource(path));
+    auto *editor = window.currentEditor();
+    QVERIFY(editor->markdown() && editor->reading());
+    auto *view = editor->findChild<MarkdownView *>();
+    const QString text = view->toPlainText();
+    for (const char *shown : {"First one", "$5 and $10", "Logo", "After the tags", "and more.", "# not a heading, $x$", "Tip", "Advice", "cell", "code", "Last one"})
+        QVERIFY2(text.contains(shown), shown);
+    for (const char *hidden : {"secret", "hidden", "<", "[!TIP]", "**"}) QVERIFY2(!text.contains(hidden), hidden);
+    QCOMPARE(view->headings().size(), 2);
+    QVERIFY(view->m_pictures.isEmpty()); // neither image is on this computer
+    QVERIFY(view->localPath("//folitex.invalid/share/b.png").isEmpty());
+    QVERIFY(view->localPath("file://folitex.invalid/share/b.png").isEmpty());
+    QCOMPARE(view->localPath("a%20b.png?raw=true"), QDir(dir.path()).filePath("a b.png"));
+    QVERIFY(!editor->document()->isModified());
+
+    // Neither keys nor commands change the text while its page is shown.
+    QTest::keyClicks(view, "xyz");
+    QTest::keyClick(view, Qt::Key_Backspace);
+    QCOMPARE(editor->toPlainText().toUtf8(), source);
+    window.activateWindow();
+    editor->setFocus();
+    QTRY_VERIFY(view->hasFocus());
+    for (auto *action : window.actions())
+        if (QStringList{"Bold", "Duplicate", "Undo", "Paste as LaTeX"}.contains(action->text())) action->trigger();
+    QCOMPARE(editor->toPlainText().toUtf8(), source);
+
+    // A heading is found on the page, any other line in the source; links stay inside the page.
+    const auto outline = Editor::outline(editor->toPlainText(), false, true);
+    QCOMPARE(outline.size(), 2);
+    QCOMPARE(outline[0].title, QString("First one"));
+    editor->goToLine(outline[1].line);
+    QVERIFY(editor->reading());
+    QTRY_VERIFY(view->verticalScrollBar()->value() > 400);
+    view->follow(QUrl("#first-one"));
+    QVERIFY(view->verticalScrollBar()->value() < 100);
+    QSignalSpy opened(editor, &Editor::openRequested), noticed(editor, &Editor::notice);
+    view->follow(QUrl("missing.sh"));
+    view->follow(QUrl("javascript:alert(1)"));
+    QCOMPARE(noticed.count(), 2);
+    QCOMPARE(opened.count(), 0);
+
+    // Ctrl+E goes to the source at the same place and back; the choice holds for the next file.
+    editor->goToLine(outline[1].line);
+    view->setFocus();
+    QTest::keyClick(window.windowHandle(), Qt::Key_E, Qt::ControlModifier);
+    QVERIFY(!editor->reading() && editor->hasFocus());
+    QVERIFY(editor->lineNumber() > outline[1].line - 80 && editor->lineNumber() <= outline[1].line); // the end of the page is on the screen
+    QCOMPARE(QSettings().value("markdownView").toString(), QString("edit"));
+    QTest::keyClick(window.windowHandle(), Qt::Key_E, Qt::ControlModifier);
+    QVERIFY(editor->reading());
+    QCOMPARE(editor->toPlainText().toUtf8(), source);
+
+    // Another program writes the file.
+    write(path, "# Rewritten\n");
+    QTRY_VERIFY_WITH_TIMEOUT(view->toPlainText().contains("Rewritten"), 5000);
+    editor->goToLine(2);
+    QVERIFY(!editor->reading());
+    QVERIFY(window.openSource(dir.filePath("other.txt")));
+    QVERIFY(!window.currentEditor()->markdown());
+    QSettings().remove("markdownView");
+}
+
+void Tests::markdownSource()
+{
+    Editor editor;
+    editor.setMarkdown(true);
+    editor.show();
+    auto type = [&](const QString &text, std::initializer_list<int> keys)
+    {
+        editor.setPlainText(text);
+        editor.moveCursor(QTextCursor::End);
+        for (int key : keys) QTest::keyClick(&editor, Qt::Key(key));
+        return editor.toPlainText();
+    };
+    QCOMPARE(type("- [x] done", {Qt::Key_Return}), QString("- [x] done\n- [ ] "));
+    QCOMPARE(type("2) two", {Qt::Key_Return}), QString("2) two\n3) "));
+    QCOMPARE(type("> * quoted", {Qt::Key_Return}), QString("> * quoted\n> * "));
+    QCOMPARE(type("- one\n- ", {Qt::Key_Return}), QString("- one\n"));
+    QCOMPARE(type("```\n- raw", {Qt::Key_Return}), QString("```\n- raw\n"));
+    QCOMPARE(type("- one", {Qt::Key_Tab}), QString("- one")); // nothing above to go under
+    QCOMPARE(type("costs ", {Qt::Key_Dollar}), QString("costs $"));
+    editor.setPlainText("word");
+    editor.selectAll();
+    editor.insertTemplate("\\textbf{\u2022}");
+    QCOMPARE(editor.toPlainText(), QString("**word**"));
+    editor.setPlainText({});
+    editor.insertTemplate("\\textsc{\u2022}");
+    QCOMPARE(editor.toPlainText(), QString());
+    editor.insertTable(2, 2, true);
+    QCOMPARE(editor.toPlainText(), QString("|   |     |\n| --- | --- |\n|     |     |"));
+
+    // Fences, their lengths and underlined headings.
+    const auto outline = Editor::outline("Title\n===\n\n````\n```\n# no\n````\n### Yes `x` ###\n- item\n---\n", false, true);
+    QCOMPARE(outline.size(), 2);
+    QCOMPARE(outline[0].title, QString("Title"));
+    QCOMPARE(outline[1].title, QString("Yes x"));
+    QCOMPARE(outline[1].line, 8);
+}
+
+void Tests::markdownFormulas()
+{
+    if (QStandardPaths::findExecutable("pdflatex").isEmpty() || QStandardPaths::findExecutable("pdftocairo").isEmpty()) QSKIP("pdfLaTeX or pdftocairo not installed");
+    Editor editor;
+    editor.resize(900, 700);
+    editor.setMarkdown(true);
+    editor.setPlainText("Inline $x_1$ and \\(y\\), broken $\\nosuchmacro$, unsafe $\\input{/etc/passwd}$, open $\\frac{1$.\n\n$$\n\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}\n$$\n");
+    editor.show();
+    editor.setReading(true);
+    auto *view = editor.findChild<MarkdownView *>();
+    QCOMPARE(view->m_formulas.size(), 6);
+    QTRY_COMPARE_WITH_TIMEOUT(view->toPlainText().count(QChar::ObjectReplacementCharacter), 3, 30000);
+    for (const char *source : {"$\\nosuchmacro$", "$\\input{/etc/passwd}$", "$\\frac{1$"}) QVERIFY2(view->toPlainText().contains(source), source);
+    QVERIFY(view->m_pictures.value(view->key(view->m_formulas.last())).pixmap.deviceIndependentSize().height() > 30);
+}
+
+void Tests::terminalPanel()
+{
+    QTemporaryDir project;
+    QVERIFY(project.isValid());
+#ifdef FOLITEX_WINDOWS_TERMINAL
+    // Stand in for PowerShell so the test never loads the user's profile.
+    QTemporaryDir bin;
+    QVERIFY(bin.isValid());
+    QVERIFY(QFile::copy(qEnvironmentVariable("ComSpec"), bin.filePath("pwsh.exe")));
+    const auto path = qgetenv("PATH");
+    const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+    qputenv("PATH", QDir::toNativeSeparators(bin.path()).toLocal8Bit() + ";" + path);
+#else
+    const auto shell = qgetenv("SHELL");
+    const auto env = qgetenv("ENV");
+    const auto history = qgetenv("HISTFILE");
+    const auto restore = qScopeGuard([&]
+    {
+        if (shell.isNull()) qunsetenv("SHELL"); else qputenv("SHELL", shell);
+        if (env.isNull()) qunsetenv("ENV"); else qputenv("ENV", env);
+        if (history.isNull()) qunsetenv("HISTFILE"); else qputenv("HISTFILE", history);
+    });
+    qputenv("SHELL", "/bin/sh");
+    qunsetenv("ENV");
+    qputenv("HISTFILE", "/dev/null");
+#endif
+
+    Window window;
+    window.openWorkspace(project.path());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    auto *panel = window.m_panel;
+    auto *tab = window.m_shell;
+    QStringList names;
+    for (int i = 0; i < panel->count(); ++i) names << panel->tabText(i);
+    QCOMPARE(names, QStringList({"Problems", "Output", "Agent", "Terminal", "Search", "Git"}));
+    QVERIFY(!tab->running());
+    auto *editor = window.currentEditor();
+    QVERIFY(editor);
+    editor->setFocus();
+    auto toggle = [&] { QTest::keyClick(window.windowHandle(), Qt::Key_QuoteLeft, Qt::ControlModifier); };
+    toggle();
+    QVERIFY(panel->isVisible());
+    QCOMPARE(panel->currentWidget(), tab);
+    if (!tab->embedded())
+    {
+        QVERIFY(!tab->running() && tab->m_start->isHidden() && tab->m_external->isVisible());
+        QSKIP("No embedded terminal");
+    }
+    QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
+    const QPointer<QWidget> terminal = tab->m_terminal;
+    QVERIFY(terminal);
+    QTest::keyClicks(QApplication::focusWidget(), "echo ready > shell.txt");
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(project.filePath("shell.txt")).size() > 0, 15000);
+    panel->setCurrentWidget(window.m_agent);
+    QVERIFY(tab->running());
+#ifdef FOLITEX_TERMINAL
+    QTermWidget agent(0, window.m_agent);
+#elif defined(FOLITEX_WINDOWS_TERMINAL)
+    WindowsTerminal agent(window.m_agent);
+#endif
+#if defined(FOLITEX_TERMINAL) || defined(FOLITEX_WINDOWS_TERMINAL)
+    agent.show();
+    agent.setFocus();
+    QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
+#endif
+    toggle();
+    QCOMPARE(panel->currentWidget(), tab);
+    QCOMPARE(tab->m_terminal, terminal);
+    QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
+    toggle();
+    QVERIFY(!panel->isVisible());
+    QTRY_VERIFY(editor->hasFocus());
+    toggle();
+    QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
+    QCOMPARE(tab->m_terminal, terminal);
+    QTest::keyClick(window.windowHandle(), Qt::Key_J, Qt::ControlModifier); // a new line in the prompt of an agent
+    QVERIFY(panel->isVisible());
+#ifdef FOLITEX_TERMINAL
+    auto *term = qobject_cast<QTermWidget *>(terminal.data());
+    QVERIFY(term);
+    const int group = term->getForegroundProcessId();
+    term->sendText("sleep 30\r");
+    QTRY_VERIFY(term->getForegroundProcessId() != group);
+    QTest::keyClick(window.windowHandle(), Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(term->getForegroundProcessId(), group);
+    term->sendText("fg\r");
+    QTRY_VERIFY(term->getForegroundProcessId() != group);
+    QTest::keyClick(window.windowHandle(), Qt::Key_C, Qt::ControlModifier);
+    QTRY_COMPARE(term->getForegroundProcessId(), group);
+#endif
+    QTest::keyClicks(QApplication::focusWidget(), "exit 7");
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+    QTRY_VERIFY(!tab->running());
+    QVERIFY2(tab->m_hint->text().startsWith("The shell exited"), qPrintable(tab->m_hint->text()));
+    QCOMPARE(tab->m_start->text(), QString("Start"));
+}
+
+void Tests::markdownTyping()
+{
+    Editor editor;
+    editor.resize(700, 400);
+    editor.setMarkdown(true);
+    editor.show();
+    // "|" is the cursor, "[[…]]" would be a selection; both before and after.
+    const auto set = [&](QString text)
+    {
+        const int at = int(text.indexOf(QChar(0x2038)));
+        editor.setPlainText(text.remove(QChar(0x2038)));
+        auto cursor = editor.textCursor();
+        cursor.setPosition(at);
+        editor.setTextCursor(cursor);
+    };
+    const auto now = [&] { return editor.toPlainText().insert(editor.textCursor().position(), QChar(0x2038)); };
+    const auto press = [&](const QString &text, std::initializer_list<int> keys)
+    {
+        set(text);
+        for (int key : keys) key == Qt::Key_Backtab ? QTest::keyClick(&editor, Qt::Key_Tab, Qt::ShiftModifier) : QTest::keyClick(&editor, Qt::Key(key));
+        return now();
+    };
+    // Lists: the step is that of the item above, children go along, numbers follow.
+    QCOMPARE(press("- a\n- b‸\n  - c", {Qt::Key_Tab}), QString("- a\n  - b‸\n    - c"));
+    QCOMPARE(press("1. a\n2. b‸\n3. c", {Qt::Key_Tab}), QString("1. a\n   1. b‸\n2. c"));
+    QCOMPARE(press("1. a\n   1. b‸\n2. c", {Qt::Key_Backtab}), QString("1. a\n2. b‸\n3. c"));
+    QCOMPARE(press("- a\n    - x\n- b‸", {Qt::Key_Tab}), QString("- a\n    - x\n    - b‸"));
+    QCOMPARE(press("> - a\n> - b‸", {Qt::Key_Tab}), QString("> - a\n>   - b‸"));
+    QCOMPARE(press("1. a‸\n2. b\n   text\n\n3. c", {Qt::Key_Return}), QString("1. a\n2. ‸\n3. b\n   text\n\n4. c"));
+    QCOMPARE(press("1. a‸\n1. b\n1. c", {Qt::Key_Return}), QString("1. a\n1. ‸\n1. b\n1. c"));
+    QCOMPARE(press("1. a\n   - ‸", {Qt::Key_Return}), QString("1. a\n2. ‸"));
+    QCOMPARE(press("- a\n- [ ] ‸", {Qt::Key_Backspace}), QString("- a\n‸"));
+    QCOMPARE(press("1. a\n2. b‸\n3. c", {Qt::Key_Tab}), QString("1. a\n   1. b‸\n2. c"));
+    editor.undoText();
+    QCOMPARE(editor.toPlainText(), QString("1. a\n2. b\n3. c"));
+    // A tab is an indent of four; code at the margin ends a list, code behind a mark belongs to it; 1. and 1) are two lists.
+    QCOMPARE(press("1. a‸\n\t7. b", {Qt::Key_Return}), QString("1. a\n2. ‸\n\t7. b"));
+    QCOMPARE(press("- a\n  - b‸\n  \t- c", {Qt::Key_Backtab}), QString("- a\n- b‸\n  - c"));
+    QCOMPARE(press("1. a‸\n\n  ~~~\n  x\n  ~~~\n\n9. b", {Qt::Key_Return}), QString("1. a\n2. ‸\n\n  ~~~\n  x\n  ~~~\n\n9. b"));
+    QCOMPARE(press("1. a‸\n2. ```\n   x\n   ```\n3. b", {Qt::Key_Return}), QString("1. a\n2. ‸\n3. ```\n   x\n   ```\n4. b"));
+    QCOMPARE(press("- ~~~py\n  - a‸\n  ~~~", {Qt::Key_Return}).count('-'), 2);
+    QCOMPARE(press("1. a‸\n\n1. b", {Qt::Key_Return}), QString("1. a\n1. ‸\n\n1. b"));
+    QCOMPARE(press("1. a‸\n1) b", {Qt::Key_Return}), QString("1. a\n2. ‸\n1) b"));
+    QCOMPARE(press("~~~\n$‸$\n~~~", {Qt::Key_Backspace}), QString("~~~\n‸$\n~~~"));
+    // Code is left alone.
+    QCOMPARE(press("```\n- a\n- b‸\n```", {Qt::Key_Return}), QString("```\n- a\n- b\n‸\n```"));
+    // Fences and quotations.
+    QCOMPARE(press("```py‸", {Qt::Key_Return}), QString("```py\n‸\n```"));
+    QCOMPARE(press("```‸", {Qt::Key_Return}), QString("```\n‸\n```"));
+    QCOMPARE(press("```py‸\nx\n```", {Qt::Key_Return}), QString("```py\n‸\nx\n```"));
+    QCOMPARE(press("> a‸", {Qt::Key_Return}), QString("> a\n> ‸"));
+    QCOMPARE(press("> a\n> ‸", {Qt::Key_Return}), QString("> a\n‸"));
+    // Tables: cells, new rows, out of the last empty one; a \| is no border.
+    const QString table = "| a\\|b | long |\n| --- | :-: |\n| x‸ | y |";
+    QCOMPARE(press(table, {Qt::Key_Tab}).remove(QChar(0x2038)), QString("| a\\|b | long |\n| ---- | :--: |\n| x    |  y   |"));
+    QCOMPARE(editor.textCursor().selectedText(), QString("y"));
+    QTest::keyClick(&editor, Qt::Key_Tab);
+    QCOMPARE(now(), QString("| a\\|b | long |\n| ---- | :--: |\n| x    |  y   |\n| ‸     |      |"));
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QCOMPARE(now(), QString("| a\\|b | long |\n| ---- | :--: |\n| x    |  y   |\n\n‸"));
+    QCOMPARE(press("a‸ | b\n--- | ---", {Qt::Key_Backtab}).remove(QChar(0x2038)), QString("| a   | b   |\n| --- | --- |"));
+    QCOMPARE(press("not ‸| a table", {Qt::Key_Return}), QString("not \n‸| a table"));
+    QCOMPARE(press("| a‸ |\n|---|\n> | b |", {Qt::Key_Tab}), QString("| a   |\n| --- |\n| ‸    |\n> | b |"));
+    press("| a‸ |\n|---|\n" + QString("|x|\n").repeated(3000) + QString(3001, '|'), {Qt::Key_Tab}); // as a table: nine million cells
+    QVERIFY(editor.toPlainText().size() < 20000);
+    set("<!--‸ -->\nNext");
+    editor.commentMarkdown();
+    QCOMPARE(editor.toPlainText(), QString("\nNext"));
+    QCOMPARE(press("> | a |\n> |---|\n> | x‸ | extra |", {Qt::Key_Tab}).remove(QChar(0x2038)), QString("> | a   |       |\n> | --- | ----- |\n> | x   | extra |"));
+    set("| a | b‸ |\n|---|---|\n| 1 | 2 |");
+    QVERIFY(editor.editTable(Editor::TableStep::AddColumn));
+    QCOMPARE(editor.toPlainText(), QString("| a   | b   |     |\n| --- | --- | --- |\n| 1   | 2   |     |"));
+    QVERIFY(editor.editTable(Editor::TableStep::Right));
+    QVERIFY(editor.toPlainText().contains("| --- | --- | --: |"));
+    QVERIFY(editor.editTable(Editor::TableStep::DeleteColumn) && editor.editTable(Editor::TableStep::DeleteRow));
+    QCOMPARE(editor.toPlainText(), QString("| a   | b   |\n| --- | --- |\n| 1   | 2   |"));
+    // Marks around and before words, links from the clipboard, comments.
+    const auto choose = [&](const QString &text) { editor.setPlainText(text); editor.selectAll(); };
+    choose("word");
+    QTest::keyClicks(&editor, "**");
+    QCOMPARE(editor.toPlainText(), QString("**word**"));
+    QMimeData data;
+    data.setText(" https://example.org/a_(b) ");
+    choose("word");
+    editor.insertFromMimeData(&data);
+    QCOMPARE(editor.toPlainText(), QString("[word](<https://example.org/a_(b)>)"));
+    for (const auto &[mark, result] : {std::pair{"#", "# a\n# b"}, {"#", "## a\n## b"}, {"-", "- ## a\n- ## b"}})
+    {
+        if (QString(result) == "# a\n# b") editor.setPlainText("a\nb");
+        editor.selectAll();
+        editor.markLines(mark);
+        QCOMPARE(editor.toPlainText(), QString(result));
+    }
+    choose("- a\n- b");
+    editor.markLines("- [ ]");
+    QCOMPARE(editor.toPlainText(), QString("- [ ] a\n- [ ] b"));
+    editor.markLines("- [ ]");
+    editor.markLines(">");
+    QCOMPARE(editor.toPlainText(), QString("> a\n> b"));
+    editor.markLines(">");
+    editor.toggleComment();
+    QCOMPARE(editor.toPlainText(), QString("<!-- a\nb -->"));
+    editor.toggleComment();
+    QCOMPARE(editor.toPlainText(), QString("a\nb"));
+    // Suggestions.
+    auto *popup = editor.findChild<QCompleter *>()->popup();
+    const auto type = [&](const QString &text, const QString &keys) { set(text); QTest::keyClicks(&editor, keys); };
+    type("‸", "/quo");
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("> ‸"));
+    type("‸", "/Quote"); // typed to its end
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("> ‸"));
+    type("> [!‸]", "NOTE");
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("> [!NOTE]\n> ‸"));
+    QTemporaryDir dir;
+    write(dir.filePath("\U0001F600.png"), "");
+    write(dir.filePath("a.md"), "");
+    editor.setProperty("path", dir.filePath("a.md"));
+    set("[x](\U0001F600‸)");
+    editor.updateCompletion(true);
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("[x](\U0001F600.png‸)"));
+    editor.setProperty("path", QVariant());
+    type("‸", "/tab");
+    QTest::keyClick(popup, Qt::Key_Return);
+    QVERIFY(editor.toPlainText().startsWith("|   |"));
+    type("and‸", "/or");
+    QVERIFY(!popup->isVisible());
+    type("‸", "```pyt");
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QCOMPARE(now(), QString("```python\n‸\n```"));
+    type("‸", "```");
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("```\n‸\n```"));
+    type("> ‸", "[!wa");
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(now(), QString("> [!WARNING]\n> ‸"));
+    // Colours: the patterns are valid and find their parts.
+    editor.setPlainText("**bold** and *italic* `code`\n- [x] done");
+    const auto formats = editor.document()->firstBlock().layout()->formats();
+    QVERIFY(std::any_of(formats.begin(), formats.end(), [](const auto &range) { return range.format.fontWeight() == QFont::Bold; }));
+    QVERIFY(std::any_of(formats.begin(), formats.end(), [](const auto &range) { return range.format.fontItalic(); }));
+    const auto done = editor.document()->lastBlock().layout()->formats();
+    QVERIFY(std::any_of(done.begin(), done.end(), [](const auto &range) { return range.format.fontStrikeOut() && range.start == 6; }));
+    // None of it reaches LaTeX.
+    editor.setMarkdown(false);
+    QCOMPARE(press("- a\n- b‸", {Qt::Key_Return}), QString("- a\n- b\n‸"));
+}
+
+void Tests::markdownBeside()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("a.md"), tex = dir.filePath("a.tex");
+    write(path, "# One\n\n![](<a b.svg>) [x](<c d.md>)\n\n    $not$ math\n\n" + QByteArray("text\n\n").repeated(200) + "# Two\n");
+    write(tex, "\\documentclass{article}\n");
+    write(dir.filePath("a b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>");
+    QSettings().setValue("markdownView", "split");
+    Window window;
+    window.resize(1200, 700);
+    window.show();
+    QVERIFY(window.openSource(tex));
+    QVERIFY(window.m_pdfPane->isVisible());
+    QVERIFY(window.openSource(path));
+    auto *editor = window.currentEditor();
+    QVERIFY(editor->beside() && !editor->reading() && editor->wordWrap());
+    QVERIFY(!window.m_pdfPane->isVisible()); // it would be empty
+    auto *view = editor->findChild<MarkdownView *>();
+    QVERIFY(view->isVisible());
+    QVERIFY(editor->viewport()->geometry().right() <= view->geometry().left());
+    QCOMPARE(view->geometry().right(), editor->width() - 1);
+    QVERIFY(view->m_formulas.isEmpty() && view->toPlainText().contains("$not$ math"));
+    QCOMPARE(view->m_pictures.size(), 1);
+    // The page follows the text and its scrolling.
+    editor->setFocus();
+    QTest::keyClicks(editor, "x");
+    QTRY_VERIFY(view->toPlainText().startsWith("x# One") || view->toPlainText().startsWith("xOne"));
+    editor->verticalScrollBar()->setValue(editor->verticalScrollBar()->maximum());
+    QTRY_VERIFY(view->verticalScrollBar()->value() > 1000);
+    view->setFocus();
+    const QString before = editor->toPlainText();
+    QTest::keyClicks(view, "y");
+    QCOMPARE(editor->toPlainText(), before);
+    window.resize(900, 600);
+    QTRY_COMPARE(view->geometry().right(), editor->width() - 1);
+    // Ctrl+E reads and comes back here; the other tab has its pane again.
+    window.m_readAction->trigger();
+    QVERIFY(editor->reading() && view->width() == editor->width());
+    window.m_readAction->trigger();
+    QVERIFY(editor->beside());
+    window.m_tabs->setCurrentIndex(0);
+    QVERIFY(window.currentEditor()->latex() && window.m_pdfPane->isVisible() && !window.currentEditor()->wordWrap());
+    // Focus over a change of tabs, and a PDF from a build, leave the page its room.
+    window.toggleZen();
+    window.m_tabs->setCurrentIndex(1);
+    window.toggleZen();
+    QVERIFY(!window.m_pdfPane->isVisible());
+    window.openPdf(dir.filePath("none.pdf"), false);
+    QVERIFY(!window.m_pdfPane->isVisible());
+    window.m_tabs->setCurrentIndex(0);
+    QVERIFY(window.m_pdfPane->isVisible());
+    window.m_tabs->setCurrentIndex(1);
+    QVERIFY(!window.m_pdfPane->isVisible());
+    // A drawing that names another file is not opened.
+    write(dir.filePath("a b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='20' height='10'><image xlink:href='//folitex.invalid/a.png' width='9' height='9'/></svg>");
+    QVERIFY(view->load(dir.filePath("a b.svg"), 100).isNull());
+    QVERIFY(view->load(dir.path(), 100).isNull());
+    editor->document()->setModified(false);
+    QSettings().remove("markdownView");
+}
+
 void Tests::agentPanel()
 {
 #ifdef Q_OS_WIN
@@ -5237,7 +5689,7 @@ void Tests::panelKeyboardNavigation()
 #ifdef FOLITEX_TERMINAL
     // Escape inside the Agent terminal widget is not intercepted.
     auto *term = new QTermWidget(0, window.m_agent);
-    QVERIFY(window.isInAgentTerminal(term));
+    QVERIFY(window.isInTerminal(term));
     QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QVERIFY(!window.eventFilter(term, &esc));
     delete term;
@@ -5314,6 +5766,8 @@ void Tests::problemsListColumnsAndColors()
     write(path, "\\documentclass{article}\n");
 
     Window window;
+    window.resize(1600, 800); // the filter shows only beside the whole tab row
+    window.show();
     window.setProblems({Problem{path, 20, true, "Undefined control sequence"}, Problem{path, 0, false, "Overfull hbox"}}, dir.path(), false);
     QCOMPARE(window.m_problemsView->columnCount(), 2);
     QVERIFY(window.m_problemsView->isHeaderHidden());

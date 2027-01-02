@@ -338,7 +338,7 @@ bool Editor::mathAtCursor() const
 bool Editor::typeDelimiter(QChar typed)
 {
     auto cursor = textCursor();
-    if (cursor.hasSelection() || typst() || rawText(cursor.block())) return false;
+    if (cursor.hasSelection() || !latex() || rawText(cursor.block())) return false;
     const QString line = cursor.block().text(), before = line.left(cursor.positionInBlock()), after = line.mid(cursor.positionInBlock());
     if (codeOf(before).size() < before.size()) return false;
     const int open = QString("([{|").indexOf(typed), close = QString(")]}").indexOf(typed);
@@ -384,7 +384,7 @@ bool Editor::mixedInterval(QChar typed, QChar next) const
 void Editor::dropSecondCloser()
 {
     auto cursor = textCursor();
-    if (typst() || cursor.hasSelection()) return;
+    if (!latex() || cursor.hasSelection()) return;
     static const QRegularExpression closer(R"((?<!\\)(?:\\\\)*\K(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])])$)"),
         ahead(R"(^\s*(\\right\s*(?:\\[}|]|[)\]|.>/])|\\[\])]))");
     const auto typed = closer.match(cursor.block().text().left(cursor.positionInBlock()));
@@ -424,7 +424,7 @@ QTextCursor Editor::indented(const QTextBlock &line, const QString &indent)
 bool Editor::enterBlock()
 {
     auto cursor = textCursor();
-    if (cursor.hasSelection() || typst() || rawText(cursor.block())) return false;
+    if (cursor.hasSelection() || !latex() || rawText(cursor.block())) return false;
     const QString line = cursor.block().text(), before = line.left(cursor.positionInBlock()), after = line.mid(cursor.positionInBlock());
     if (codeOf(before).size() < before.size()) return false;
     if ((before.endsWith('{') && after.startsWith('}') && !escaped(document(), cursor.position() - 1))
@@ -501,7 +501,7 @@ void Editor::asOneEdit(const std::function<void(QTextCursor &)> &edit)
 bool Editor::nextRow()
 {
     auto now = textCursor();
-    if (typst() || rawText(now.block()) || document()->findBlock(now.selectionStart()) != document()->findBlock(now.selectionEnd())) return false;
+    if (!latex() || rawText(now.block()) || document()->findBlock(now.selectionStart()) != document()->findBlock(now.selectionEnd())) return false;
     const QString source = maskedSource(toPlainText());
     const auto around = environmentAround(source, now.selectionStart());
     if (!rowEnvironment.match(around.name).hasMatch()) return false;
@@ -563,7 +563,7 @@ bool Editor::breakAfterRow()
     const auto cursor = textCursor();
     static const QRegularExpression rest(R"(^\s*\\\\\*?(?:\[[^\]]*\])?\s*$)");
     const QString line = cursor.block().text();
-    if (cursor.hasSelection() || typst() || rawText(cursor.block()) || line.left(cursor.positionInBlock()).trimmed().isEmpty()
+    if (cursor.hasSelection() || !latex() || rawText(cursor.block()) || line.left(cursor.positionInBlock()).trimmed().isEmpty()
         || !rest.match(codeOf(line.mid(cursor.positionInBlock()))).hasMatch()
         || !rowEnvironment.match(environmentAround(maskedSource(toPlainText()), cursor.position()).name).hasMatch()) return false;
     asOneEdit([&](QTextCursor &edit)
@@ -603,7 +603,7 @@ QString Editor::indentUnit(const QTextBlock &from) const
 bool Editor::itemAt(int position, Item &item) const
 {
     const auto block = document()->findBlock(position);
-    if (typst() || rawText(block)) return false;
+    if (!latex() || rawText(block)) return false;
     const QString source = maskedSource(toPlainText());
     const auto code = [&source](const QTextBlock &line) { return source.mid(line.position(), line.length() - 1); };
     // The whole line of an \item belongs to it, also what stands before the command.
@@ -802,7 +802,7 @@ bool Editor::nextItem()
 {
     const auto cursor = textCursor();
     const auto block = cursor.block();
-    if (cursor.hasSelection() || typst() || rawText(block)) return false;
+    if (cursor.hasSelection() || !latex() || rawText(block)) return false;
     const QString line = block.text(), before = line.left(cursor.positionInBlock()), after = line.mid(cursor.positionInBlock());
     if (codeOf(before).size() < before.size() && !after.trimmed().isEmpty()) return false; // the rest of a comment is no item
     Item item;
@@ -882,24 +882,27 @@ bool Editor::nextTypstItem()
 {
     auto cursor = textCursor();
     const auto block = cursor.block();
-    static const QRegularExpression item(R"(^(\s*)([-+]|(\d+)\.)\s+(.*)$)");
-    if (!typst() || cursor.hasSelection() || typstAt(block, cursor.positionInBlock())) return false;
+    static const QRegularExpression typstItem(R"(^(\s*)([-+]|(\d+)\.)\s+(?<text>.*)$)"),
+        markdownItem(R"(^((?:\s*>)*\s*)([-+*]|(\d+)[.)])\s+(?<task>\[[ xX]\](?:\s+|$))?(?<text>.*)$)");
+    const auto &item = markdown() ? markdownItem : typstItem;
+    if (latex() || cursor.hasSelection() || (markdown() ? rawAt(cursor.position()) : typstAt(block, cursor.positionInBlock()) != 0)) return false;
     auto first = block; // the item may go on over indented lines
     while (!item.match(first.text()).hasMatch() && first.text().startsWith(' ') && !first.text().trimmed().isEmpty() && first.previous().isValid()) first = first.previous();
     const auto m = item.match(first.text());
-    if (!m.hasMatch() || (first == block && cursor.positionInBlock() < m.capturedStart(4))) return false;
+    if (!m.hasMatch() || (first == block && cursor.positionInBlock() < m.capturedStart("text"))) return false;
     asOneEdit([&](QTextCursor &edit)
     {
-        if (first == block && m.captured(4).trimmed().isEmpty())
+        if (first == block && m.captured("text").trimmed().isEmpty())
         {
             QString outer;
             for (auto above = block.previous(); above.isValid() && !above.text().trimmed().isEmpty(); above = above.previous())
-                if (const auto up = item.match(above.text()); up.hasMatch() && up.capturedLength(1) < m.capturedLength(1)) { outer = up.captured(1) + up.captured(2) + ' '; break; }
+                if (const auto up = item.match(above.text()); up.hasMatch() && up.capturedLength(1) < m.capturedLength(1)) { outer = up.captured(1) + (up.hasCaptured(3) ? QString::number(up.captured(3).toInt() + markdown()) + up.captured(2).back() : up.captured(2)) + ' '; break; }
             edit.setPosition(block.position());
             edit.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             edit.insertText(outer);
         }
-        else edit.insertText('\n' + m.captured(1) + (m.hasCaptured(3) ? QString::number(m.captured(3).toInt() + 1) + '.' : m.captured(2)) + ' ');
+        else edit.insertText('\n' + m.captured(1) + (m.hasCaptured(3) ? QString::number(m.captured(3).toInt() + !(markdown() && sameNumbers(first))) + m.captured(2).back() : m.captured(2)) + (m.hasCaptured("task") ? " [ ] " : " "));
+        if (markdown()) renumberLists(edit.block());
         setTextCursor(edit);
     });
     return true;
@@ -915,7 +918,7 @@ bool Editor::inItem() const
 bool Editor::dropEmptyPair()
 {
     auto cursor = textCursor();
-    if (cursor.hasSelection() || typst() || rawText(cursor.block())) return false;
+    if (cursor.hasSelection() || !latex() || rawText(cursor.block())) return false;
     static const QRegularExpression open(R"((?<!\\)(?:\\\\)*\K(\\left\s*(?:\\\{|[(\[|.<])|\\[(\[]|\$\$)$)"), close(R"(^(?:\\right\s*(?:\\\}|[)\]|.>])|\\[)\]]|\$\$))");
     const QString line = cursor.block().text();
     const auto a = open.match(line.left(cursor.positionInBlock())), b = close.match(line.mid(cursor.positionInBlock()));
@@ -957,7 +960,7 @@ void Editor::dropSecondEnd()
     const auto match = end.match(cursor.block().text());
     auto below = cursor.block().next();
     while (below.isValid() && below.text().trimmed().isEmpty()) below = below.next();
-    if (typst() || !match.hasMatch() || !below.isValid() || below.text().trimmed() != match.captured().trimmed() || rawText(cursor.block())) return;
+    if (!latex() || !match.hasMatch() || !below.isValid() || below.text().trimmed() != match.captured().trimmed() || rawText(cursor.block())) return;
     const QString source = maskedSource(toPlainText()), name = match.captured(1) + '}';
     if (source.count("\\begin{" + name) >= source.count("\\end{" + name)) return;
     const QString indent = indentOf(below.text());
@@ -976,7 +979,7 @@ bool Editor::jumpCell(int step)
 {
     auto cursor = textCursor();
     const auto block = cursor.block();
-    if (typst() || rawText(block) || document()->findBlock(cursor.selectionStart()) != document()->findBlock(cursor.selectionEnd())) return false;
+    if (!latex() || rawText(block) || document()->findBlock(cursor.selectionStart()) != document()->findBlock(cursor.selectionEnd())) return false;
     const QString source = maskedSource(toPlainText());
     const int at = cursor.selectionStart();
     const auto around = environmentAround(source, at);
@@ -1034,9 +1037,10 @@ bool Editor::jumpCell(int step)
 
 bool Editor::alignColumns()
 {
+    if (markdown()) return editTable(TableStep::Format);
     const QString source = maskedSource(toPlainText());
     const auto around = environmentAround(source, textCursor().position());
-    if (typst() || !cellEnvironment.match(around.name).hasMatch()) return false;
+    if (!latex() || !cellEnvironment.match(around.name).hasMatch()) return false;
     struct Line { QTextBlock block; Row row; };
     QList<Line> lines;
     QList<int> widths;
@@ -1104,6 +1108,13 @@ void Editor::insertTable(int rows, int columns, bool caption)
         const QString cells = "  " + QStringList(columns, "[]").join(", ") + ",\n";
         const QString table = "table(\n  columns: " + QString::number(columns) + ",\n" + QString(cells).replace(0, 4, "  [\u2022]") + cells.repeated(rows - 1) + ')';
         insertTemplate(caption ? "#figure(\n  caption: [\u2022],\n  " + QString(table).replace('\n', "\n  ") + ",\n)" : '#' + table);
+        return;
+    }
+    if (markdown())
+    {
+        const auto line = [columns](const QString &cell) { return '|' + QString(' ' + cell + " |").repeated(columns); };
+        insertTemplate(line("   ").replace(0, 5, "| \u2022 ") + '\n' + line("---") + ('\n' + line("   ")).repeated(rows - 1));
+        endSnippetInside();
         return;
     }
     const bool books = projectLoads("booktabs");
@@ -1241,7 +1252,7 @@ QStringList Editor::environmentNames()
 
 bool Editor::pasteAsLatex(const QString &text)
 {
-    if (text.isEmpty() || typst()) return false;
+    if (text.isEmpty() || !latex()) return false;
     if (insertCells(cellsOf(text))) return true;
     auto cursor = textCursor();
     cursor.beginEditBlock();
@@ -1253,7 +1264,7 @@ bool Editor::pasteAsLatex(const QString &text)
 
 QString Editor::environmentName() const
 {
-    return typst() ? QString() : environmentAround(maskedSource(toPlainText()), textCursor().position()).name;
+    return !latex() ? QString() : environmentAround(maskedSource(toPlainText()), textCursor().position()).name;
 }
 
 bool Editor::renameEnvironment(const QString &name)
@@ -1387,7 +1398,7 @@ QStringList Editor::projectFiles(const QString &command) const
     const QString path = property("path").toString();
     if (path.isEmpty()) return {};
     const QDir base = QFileInfo(BuildRunner::rootFile(path)).absoluteDir();
-    const QStringList suffixes = command.startsWith("includegraphics") ? pictures
+    const QStringList suffixes = command == "markdown" ? QStringList{"png", "jpg", "jpeg", "svg", "gif", "webp", "pdf", "md", "markdown", "txt"} : command.startsWith("includegraphics") ? pictures
         : command.contains("bib") ? QStringList{"bib"} : QStringList{"tex"};
     // Each letter typed asks again: keep the walk for a moment.
     static QString walked;
@@ -1411,19 +1422,23 @@ QStringList Editor::projectFiles(const QString &command) const
     {
         const QString suffix = QFileInfo(file).suffix().toLower();
         if (!suffixes.contains(suffix) || base.absoluteFilePath(file) == path) continue;
-        names << (suffix == "tex" || command == "bibliography" ? file.chopped(4) : file);
+        names << (command == "markdown" ? QString(file).replace(' ', "%20") : suffix == "tex" || command == "bibliography" ? file.chopped(4) : file);
     }
     return names;
 }
 
 void Editor::insertFigures(const QStringList &paths)
 {
+    if (paths.isEmpty()) return;
     QStringList figures;
     for (const QString &path : paths)
-        figures << (typst() ? "#figure(\n  image(\"" + path + "\", width: 80%),\n  caption: [\u2022],\n)" : "\\begin{figure}[ht]\n" + figure(path) + "\n\\end{figure}");
-    auto cursor = textCursor();
-    if (cursor.hasSelection()) { cursor.removeSelectedText(); setTextCursor(cursor); }
-    if (!figures.isEmpty()) insertTemplate(figures.join("\n\n"));
+        figures << (markdown() ? "![\u2022](" + (path.contains(' ') ? '<' + path + '>' : path) + ')' : typst() ? "#figure(\n  image(\"" + path + "\", width: 80%),\n  caption: [\u2022],\n)" : "\\begin{figure}[ht]\n" + figure(path) + "\n\\end{figure}");
+    asOneEdit([&](QTextCursor &edit)
+    {
+        edit.removeSelectedText();
+        setTextCursor(edit);
+        insertTemplate(figures.join("\n\n"));
+    });
 }
 
 void Editor::insertFiles(const QStringList &paths)
@@ -1452,11 +1467,12 @@ void Editor::insertFromMimeData(const QMimeData *source)
     const bool image = files.isEmpty() && source->hasImage() && !source->hasText();
     if (files.isEmpty() && !image)
     {
+        if (pasteLink(source->text())) return;
         const bool raw = rawAt(textCursor().selectionStart());
         QTextEdit::insertFromMimeData(source);
         // Prose with "35% of": all after the sign is a comment, and the PDF would lose it without a word.
         static const QRegularExpression percent(R"(\d\s?%[^\S\n]*[^\s%])");
-        if (!typst() && !source->text().contains('\\') && percent.match(source->text()).hasMatch() && !raw)
+        if (latex() && !source->text().contains('\\') && percent.match(source->text()).hasMatch() && !raw)
             emit notice("Text after % will not print · Undo, then Ctrl+Shift+V");
         return;
     }

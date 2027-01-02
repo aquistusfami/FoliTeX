@@ -220,7 +220,7 @@ void Window::showHistory(bool agent)
 void Window::checkSpelling()
 {
     auto *editor = currentEditor();
-    if (!editor) return;
+    if (!editor || onlyReading()) return;
     QStringList dictionaries;
     const QString saved = QSettings().value("dictionary").toString();
     if (QFileInfo::exists(saved)) dictionaries << saved;

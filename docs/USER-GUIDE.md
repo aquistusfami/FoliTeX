@@ -140,6 +140,36 @@ Overlapping replacements stop the session so you can reconcile the copies manual
 - Insert → Cite from Zotero searches up to 50 matching works in your local personal library. Open Zotero and enable [local API access](https://www.zotero.org/support/dev/web_api/v3/local_api) in Settings → Advanced. Search by title or author, choose the work and select the project's BibTeX file. FoliTeX inserts the citation and appends the BibTeX entry in separate tabs. Save both tabs. A new bibliography starts as an empty file on disk and needs to be linked in your document.
 - An identical entry is reused. A different entry with the same key in the selected file stops the insertion. This is a one-time import. Changes in Zotero do not update previously imported entries.
 
+### Markdown
+
+Open a `.md` or `.markdown` file to read it as a formatted page.
+
+- Ctrl+E or the **Read | Split | Edit** switch goes between the page and its source, at the
+  same place. **Split** shows both; the page follows as you type and scroll. FoliTeX
+  remembers the choice. The PDF pane makes room when it is empty or in Split.
+- The page shows headings, lists, tasks, tables, quotes, GitHub callouts such as
+  `> [!NOTE]`, code and pictures. Comments, strings, numbers and common keywords of well-known
+  languages are coloured.
+- Formulas in `$…$`, `$$…$$`, `\(…\)` and `\[…\]` need pdfLaTeX and `pdftocairo`. Without
+  them, or when a formula has an error, the page shows its source.
+- The page loads nothing from the internet. A picture with a web address shows its
+  description instead. Web links open in your browser, and links to files open in FoliTeX.
+- Most HTML is left out and only its text is shown. Files of a million characters or more
+  open as source.
+
+While you write:
+
+- Type `/` on an empty line for headings, lists, tables, code, formulas, callouts and more.
+- Enter continues a list, a task list or a quotation, and on an empty one ends it. Tab and
+  Shift+Tab move an item with all it holds under the one above or back out. Numbers follow.
+- In a table, Tab and Shift+Tab go from cell to cell and line the columns up. Enter goes down a
+  row, Shift+Enter adds one. Right-click → **Table** adds, deletes and aligns rows and columns.
+- Enter after three backticks writes the closing fence; the language is suggested as you type. So are
+  the names after `> [!` and the project's files in `[…](…)`.
+- Type `*`, `_`, `~`, `$` or a backtick over selected words to put it around them, or paste a web
+  address over them to make a link. The selection bar has the rest.
+- Lines wrap (Alt+Z turns it off for Markdown alone), and Ctrl+/ makes an HTML comment.
+
 ### Coding agents
 
 - The Agent tab of the bottom panel runs the coding agent you already use — Claude Code,
@@ -174,6 +204,11 @@ Overlapping replacements stop the session so you can reconcile the copies manual
   name the folder when two files share a name (a single file has no tab row; the title shows
   its name and unsaved changes). A button at the end lists all tabs once they no longer fit;
   right-click a tab to close it or the others, or to copy its path. The bottom panel (Ctrl+J) sits under the editor.
+- **View → Terminal** starts your shell the first time you open the tab. It uses the
+  workspace, the root document's folder or your home folder, in that order. Switching
+  tabs or hiding the panel keeps the shell running. **Restart** uses the current project.
+  **Open in terminal** opens a separate window. On builds without an embedded terminal,
+  use that button to start a shell.
 - On Windows, the menu row appears directly below the window title bar at startup. Press Alt on its own
   to hide or show them for the current session. While in Focus, Alt reveals just the menus.
 - On other platforms, the menus are the row at the top. View → Menu bar turns it off;
@@ -229,7 +264,9 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+PgDown / Ctrl+PgUp | Next / previous tab |
 | Ctrl+= / Ctrl+- / Ctrl+0 | In the editor: larger / smaller / normal text. In the PDF: zoom in / out / fit width |
 | Shift+F5 | Present the PDF full screen from the current page (Esc ends) |
-| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Search, Git) / side bar |
+| Ctrl+\ / Ctrl+J / Ctrl+Shift+O | Toggle PDF / bottom panel (Problems, Output, Agent, Terminal, Search, Git) / side bar |
+| Ctrl+\` | Focus the Terminal tab. Press again in the shell to hide the panel and return to the editor. |
+| Ctrl+E | In a Markdown file: switch between the page and its source |
 | Ctrl+Alt+P | Switch keyboard focus between the editor and the PDF |
 | Ctrl+L | Ask the coding agent about the selected lines |
 | View → Menu bar, or Alt | Windows: hide or show the menus for this session. Elsewhere, a lone Alt temporarily shows a hidden menu row. |

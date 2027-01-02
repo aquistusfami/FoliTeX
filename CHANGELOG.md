@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Interface
+- View → Terminal (Ctrl+\`) opens a shell in the project folder, in a tab beside Agent.
+
+### Markdown
+- A `.md` file opens as a formatted page: headings, lists, tasks, tables, callouts, coloured
+  code, pictures and LaTeX formulas. Ctrl+E or the Read | Split | Edit switch shows the source,
+  or both side by side.
+- Writing Markdown is quicker: `/` on an empty line inserts headings, tables, callouts and
+  more; lists continue, nest with Tab and renumber themselves; Tab goes through table cells
+  and lines them up; code fences close and suggest their language; a web address pasted over
+  words makes a link. Headings are in the outline.
+
 ## 0.13.0 — 2027-01-01
 
 The menus are back in plain sight, and Windows shows the FoliTeX icon.

@@ -26,7 +26,17 @@
     <file>icons/doc_text.svg</file>
     <file>icons/dot.svg</file>
     <file>icons/ellipsis.svg</file>
+    <file>icons/exclamationmark_bubble.svg</file>
+    <file>icons/exclamationmark_octagon.svg</file>
+    <file>icons/exclamationmark_triangle.svg</file>
     <file>icons/exclamationmark_triangle_fill.svg</file>
+    <file>icons/info_circle.svg</file>
+    <file>icons/link.svg</file>
+    <file>icons/list_bullet.svg</file>
+    <file>icons/checkmark_square.svg</file>
+    <file>icons/text_quote.svg</file>
+    <file>icons/strikethrough.svg</file>
+    <file>icons/lightbulb.svg</file>
     <file>icons/folder.svg</file>
     <file>icons/minus.svg</file>
     <file>icons/photo.svg</file>

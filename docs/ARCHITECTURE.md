@@ -107,6 +107,16 @@ and `zotero.cpp` hold further `Window` methods.
   through the source watcher, which reloads open files undoably and tints the changed range
   (`Editor::markChanged`) until the next key press.
 
+## Markdown
+
+`MarkdownView` (`src/markdown.*`) is a read-only `QTextBrowser` laid over its `Editor`, which
+keeps the document and its bytes. `prepared()` turns HTML, formulas and callouts into Markdown
+that Qt's importer reads; `style()` sets the type and `paintEvent()` draws boxes, bars and
+marks. Sizes follow Inkdrop's preview style sheet (`@inkdropapp/css`, MIT). Formulas are
+typeset in one background `pdflatex -no-shell-escape` run with restricted file access.
+`loadResource()` loads nothing: pictures are read only from local files. In Split the view takes
+the right half of the editor. Typing aids are in `src/mdtyping.cpp`, modelled on Inkdrop's.
+
 ## Typst and live editing
 
 A `.typ` path selects Typst mode on the editor document and makes that file the

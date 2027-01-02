@@ -68,7 +68,7 @@ jobs:
           PKG_CONFIG_PATH="$(brew --prefix poppler-qt6)/lib/pkgconfig:$(brew --prefix qtbase)/lib/pkgconfig:$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
           cmake --build build --parallel 3
-          QT_QPA_PLATFORM=offscreen ./build/folitex_tests gitPanel zotero projectNavigation overleafZip
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests gitPanel terminalPanel markdownTyping markdownBeside zotero projectNavigation overleafZip
           cmake --install build --prefix "$PWD/stage"
           ./stage/folitex.app/Contents/MacOS/folitex -platform offscreen --quit-after 1000
 
@@ -118,7 +118,7 @@ jobs:
           export PATH="/c/Program Files/Git/cmd:$PATH"
           git --version
           trap 'cat windows-tests.txt' EXIT
-          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe -o windows-tests.txt,txt menuBarToggle gitPanel documentPathsStayLocal toolsIgnoreCurrentFolder agentShimPrompt windowsAgentTerminal windowsPortableUpdate zotero projectNavigation overleafZip liveEditing
+          QT_QPA_PLATFORM=offscreen ./build/folitex_tests.exe -o windows-tests.txt,txt menuBarToggle gitPanel terminalPanel markdownTyping markdownBeside documentPathsStayLocal toolsIgnoreCurrentFolder agentShimPrompt windowsAgentTerminal windowsPortableUpdate zotero projectNavigation overleafZip liveEditing
       - name: Stage release executable
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
         id: unsigned
