@@ -221,6 +221,7 @@ private:
     QWidget *m_language;
     QWidget *m_markdownSwitch;
     QAction *m_readAction, *m_besideAction;
+    QMenu *m_exportMenu;
     QPushButton *m_build;
     QToolButton *m_darkButton;
     QToolButton *m_fitButton;
@@ -234,6 +235,7 @@ private:
     bool m_proseWrap = QSettings().value("markdownWrap", true).toBool();
     void toggleWordWrap(bool on);
     void setMarkdownView(const QString &view);
+    void exportMarkdown(const QString &ending);
     QString m_markdownEdit = QSettings().value("markdownView").toString() == "split" ? "split" : "edit"; // where Ctrl+E goes back to
     void coverPdf();
     bool m_pdfCovered = false, m_pdfReturns = false;

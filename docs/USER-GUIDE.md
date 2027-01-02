@@ -157,6 +157,18 @@ Open a `.md` or `.markdown` file to read it as a formatted page.
 - Most HTML is left out and only its text is shown. Files of a million characters or more
   open as source.
 
+**File → Export Markdown** writes the page to a file, always in light colours:
+
+- **PDF**: A4 with page numbers, links and text you can select.
+- **HTML**: one file with its formulas and the pictures on your computer inside, so you can send it or put it on any web
+  server. It fits phones and prints well. Pictures from the web stay links.
+
+Formulas need `pdflatex`; without it they stay as source, and the status bar says so.
+
+Point at a code block on the page to copy it with the button in its corner. Blocks marked `mermaid`
+are drawn as diagrams when [mmdr](https://github.com/1jehuang/mermaid-rs-renderer) is installed
+(on Arch `yay -S mmdr-bin`, elsewhere `cargo install mermaid-rs-renderer`); otherwise you see their source.
+
 While you write:
 
 - Type `/` on an empty line for headings, lists, tables, code, formulas, callouts and more.
@@ -166,6 +178,8 @@ While you write:
   row, Shift+Enter adds one. Right-click → **Table** adds, deletes and aligns rows and columns.
 - Enter after three backticks writes the closing fence; the language is suggested as you type. So are
   the names after `> [!` and the project's files in `[…](…)`.
+- `[[` suggests the project's other Markdown files and writes a link with the title of the one you
+  choose. `:` and two letters suggest emoji; `:tada:` also shows as 🎉 on the page.
 - Type `*`, `_`, `~`, `$` or a backtick over selected words to put it around them, or paste a web
   address over them to make a link. The selection bar has the rest.
 - Lines wrap (Alt+Z turns it off for Markdown alone), and Ctrl+/ makes an HTML comment.
@@ -242,6 +256,8 @@ Keyboard shortcuts follow TeXstudio where TeXstudio documents them.
 | Ctrl+Shift+V | Paste as LaTeX |
 | Alt+Up / Alt+Down | Move the line or the selected lines |
 | Ctrl+D / Ctrl+Shift+K | Duplicate / delete the line |
+| Alt+J | Select the word, then add the next place with it: type at all of them (Esc leaves one) |
+| Ctrl+Alt+Up / Ctrl+Alt+Down, Alt+click | Add a cursor above / below / where you click |
 | Ctrl+/ | Toggle comment |
 | Ctrl+Shift+[ / Ctrl+Shift+] / Ctrl+Alt+] | Fold / unfold at the cursor / unfold all |
 | Ctrl+, | Settings |

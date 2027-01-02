@@ -49,6 +49,9 @@
     <file>icons/sidebar_left.svg</file>
     <file>icons/square_split_1x2.svg</file>
     <file>icons/stop_fill.svg</file>
+    <file>icons/doc_on_doc.svg</file>
+    <file>icons/checkmark.svg</file>
+    <file>emoji.txt</file>
     <file>icons/xmark.svg</file>
     <file>icons/xmark_circle_fill.svg</file>
 </qresource></RCC>

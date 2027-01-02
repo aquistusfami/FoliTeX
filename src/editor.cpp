@@ -1170,6 +1170,7 @@ Editor::Editor(QWidget *parent) : QTextEdit(parent)
             if (!owner.isValid() || !toggleFold(owner.blockNumber())) break;
         }
         m_gutter->update();
+        if (!m_atAll) m_cursors.clear();
         updateHighlights();
     });
     // Wrapped lines continue under the first non-blank character; applied after the edit settles.
@@ -1729,6 +1730,7 @@ void Editor::updateCompletion(bool request)
     auto *model = static_cast<QStringListModel *>(m_completion->model());
     if (model->stringList() != words) model->setStringList(words);
     m_completion->setCaseSensitivity(markdown() ? Qt::CaseInsensitive : Qt::CaseSensitive);
+    m_completion->setFilterMode(markdown() && m_context == Context::Note ? Qt::MatchContains : Qt::MatchStartsWith); // a note by any of its words
     m_completion->setCompletionPrefix(markdown() ? prefix : match.captured(match.lastCapturedIndex()));
     if (!m_completion->completionCount())
     {
@@ -1743,7 +1745,7 @@ void Editor::updateCompletion(bool request)
     auto *matches = m_completion->completionModel();
     for (int row = 0; row < std::min(matches->rowCount(), 200); ++row)
         width = std::max(width, metrics.horizontalAdvance(matches->index(row, 0).data().toString()));
-    rect.setWidth(width + popup->verticalScrollBar()->sizeHint().width() + 46);
+    rect.setWidth(width + width / 8 + popup->verticalScrollBar()->sizeHint().width() + 46);
     m_completion->complete(rect);
     popup->resize(popup->width(), popup->height() + 8); // the style sheet's padding, which QCompleter leaves out
     // Behind a bare ``` nothing is chosen yet, so that Enter starts the code.
@@ -1761,6 +1763,8 @@ void Editor::keyPressEvent(QKeyEvent *event)
     }
     m_previewPopup->hide();
     m_selectionBar->hide();
+    if (keyAtAll(event)) return;
+    dropCursors();
     settle();
     if (event->key() != Qt::Key_Control && event->key() != Qt::Key_Shift) m_smooth->stop();
     if (!m_changed.isNull()) { m_changed = QTextCursor(); updateHighlights(); }
@@ -1978,6 +1982,12 @@ void Editor::inputMethodEvent(QInputMethodEvent *event)
         m_selectionBar->hide();
         if (!m_changed.isNull()) { m_changed = QTextCursor(); updateHighlights(); }
     }
+    if (!m_cursors.isEmpty() && (writes || event->replacementLength()))
+    {
+        composeAll(event);
+        m_completion->popup()->hide();
+        return;
+    }
     QTextEdit::inputMethodEvent(event);
     if (!writes) return;
     // Letters written one by one get suggestions as typed ones do; a composed word closes them.
@@ -2171,6 +2181,7 @@ bool Editor::toggleFold(int blockNumber)
         cursor.movePosition(QTextCursor::EndOfBlock);
         setTextCursor(cursor);
     }
+    m_cursors.removeIf([](const QTextCursor &cursor) { return !cursor.block().isVisible(); });
     refreshFold(start, last);
     return true;
 }
@@ -2221,6 +2232,8 @@ void Editor::paintEvent(QPaintEvent *event)
         painter.setPen(themeColor("#BEC9C6"));
         painter.drawText(badge, Qt::AlignCenter, "⋯");
     }
+    for (const auto &cursor : std::as_const(m_cursors))
+        if (cursor.block().isVisible()) painter.fillRect(QRect(cursorRect(cursor).topLeft(), QSize(cursorWidth(), cursorRect(cursor).height())), themeColor("#DDE4E2"));
 }
 
 void Editor::wheelEvent(QWheelEvent *event)
@@ -2347,6 +2360,14 @@ void Editor::updateHighlights()
         match.format.setBackground(QColor(245, 184, 61, 70)); // translucent, so it reads on both themes
         match.cursor = found;
         selections << match;
+    }
+    for (const auto &cursor : std::as_const(m_cursors))
+    {
+        QTextEdit::ExtraSelection other;
+        other.format.setBackground(palette().highlight());
+        other.format.setForeground(palette().highlightedText());
+        other.cursor = cursor;
+        if (cursor.hasSelection()) selections << other;
     }
     if (!m_changed.isNull())
     {
@@ -2828,6 +2849,7 @@ void Editor::setWordWrap(bool on)
 
 void Editor::contextMenuEvent(QContextMenuEvent *event)
 {
+    dropCursors(); // its Cut would copy all and remove one
     std::unique_ptr<QMenu> menu(createStandardContextMenu(event->pos()));
     for (auto *action : menu->actions())
     {

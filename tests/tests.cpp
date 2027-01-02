@@ -113,6 +113,9 @@ private slots:
     void markdownSource();
     void markdownFormulas();
     void markdownTyping();
+    void severalCursors();
+    void markdownExtras();
+    void markdownExport();
     void markdownBeside();
     void presentation();
     void folding();
@@ -3722,7 +3725,7 @@ void Tests::buildBoundaryCases()
             QFile log(dir.filePath(".folitex-build/main file.log"));
             QVERIFY(log.open(QIODevice::ReadOnly));
             const QByteArray text = log.readAll();
-            QVERIFY(text.contains(i == 2 ? "Undefined control sequence" : "folitex-audit-nonexistent-package"));
+            QVERIFY2(text.contains(i == 2 ? "Undefined control sequence" : "folitex-audit-nonexistent-package"), qPrintable(text.right(1500)));
         }
     }
 }
@@ -4699,6 +4702,335 @@ void Tests::markdownTyping()
     // None of it reaches LaTeX.
     editor.setMarkdown(false);
     QCOMPARE(press("- a\n- b‸", {Qt::Key_Return}), QString("- a\n- b\n‸"));
+}
+
+void Tests::severalCursors()
+{
+    Editor editor;
+    editor.resize(600, 400);
+    editor.show();
+    const auto key = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) { QTest::keyClick(&editor, key, modifiers); };
+    const auto at = [&](int from, int to) { auto cursor = editor.textCursor(); cursor.setPosition(from); cursor.setPosition(to, QTextCursor::KeepAnchor); editor.setTextCursor(cursor); };
+    // The same word in three places, typed over; the next time round there is no other.
+    editor.setPlainText("one two one\nthree one");
+    at(1, 1);
+    for (int i = 0; i < 4; ++i) editor.addNextOccurrence();
+    QCOMPARE(editor.m_cursors.size(), 2);
+    QTest::keyClicks(&editor, "ab");
+    QCOMPARE(editor.toPlainText(), QString("ab two ab\nthree ab"));
+    key(Qt::Key_Backspace);
+    QCOMPARE(editor.toPlainText(), QString("a two a\nthree a"));
+    key(Qt::Key_Home);
+    QCOMPARE(editor.m_cursors.size(), 1); // two met at the start of the line
+    QTest::keyClicks(&editor, "- ");
+    QCOMPARE(editor.toPlainText(), QString("- a two a\n- three a"));
+    key(Qt::Key_Escape);
+    QVERIFY(editor.m_cursors.isEmpty());
+    // Selections that touch keep their order, and one undo takes a letter back everywhere.
+    editor.setPlainText("aaaa");
+    at(0, 2);
+    editor.addNextOccurrence();
+    QTest::keyClicks(&editor, "x");
+    QCOMPARE(editor.toPlainText(), QString("xx"));
+    editor.undoText();
+    QCOMPARE(editor.toPlainText(), QString("aaaa"));
+    QVERIFY(editor.m_cursors.isEmpty());
+    // Lines: one below the other, copied and pasted line by line, with an input method, around words.
+    editor.setPlainText("ab\ncd\nef");
+    at(0, 0);
+    editor.addCursor(1);
+    editor.addCursor(1);
+    key(Qt::Key_Right, Qt::ShiftModifier);
+    key(Qt::Key_X, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QString("b\nd\nf"));
+    QCOMPARE(QApplication::clipboard()->text(), QString("a\nc\ne"));
+    key(Qt::Key_End);
+    key(Qt::Key_V, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QString("ba\ndc\nfe"));
+    QInputMethodEvent composing("o", {}), done;
+    QApplication::sendEvent(&editor, &composing);
+    QCOMPARE(editor.m_cursors.size(), 2);
+    done.setCommitString("\u00f4");
+    QApplication::sendEvent(&editor, &done);
+    QCOMPARE(editor.toPlainText(), QString("ba\u00f4\ndc\u00f4\nfe\u00f4"));
+    key(Qt::Key_Left, Qt::ShiftModifier);
+    QTest::keyClicks(&editor, "(");
+    QCOMPARE(editor.toPlainText(), QString("ba(\u00f4)\ndc(\u00f4)\nfe(\u00f4)"));
+    key(Qt::Key_Right);
+    key(Qt::Key_Return);
+    QCOMPARE(editor.toPlainText().count('\n'), 5);
+    // Changes that touch: words to delete that are one, selections made backwards.
+    editor.setPlainText("keep abcdef");
+    at(8, 8);
+    auto second = editor.textCursor();
+    second.setPosition(11);
+    editor.useCursor(second);
+    key(Qt::Key_Backspace, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QString("keep "));
+    editor.setPlainText("aaaa");
+    at(2, 0);
+    editor.addNextOccurrence();
+    QTest::keyClicks(&editor, "x");
+    QCOMPARE(editor.toPlainText(), QString("xx"));
+    // Lines that are selected come back whole.
+    editor.setPlainText("a\nb--a\nb");
+    at(0, 3);
+    editor.addNextOccurrence();
+    key(Qt::Key_X, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QString("--"));
+    key(Qt::Key_V, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QString("a\nb--a\nb"));
+    // An input method rewrites a letter only where it stands, and one undo brings selected words back.
+    const auto compose = [&](const QString &preedit, const QString &commit, int from = 0, int length = 0)
+    {
+        QInputMethodEvent event(preedit, {});
+        event.setCommitString(commit, from, length);
+        QApplication::sendEvent(&editor, &event);
+    };
+    editor.setPlainText("o\n\U0001F389\no");
+    at(4, 4);
+    for (int place : {1, 6}) { auto cursor = editor.textCursor(); cursor.setPosition(place); editor.useCursor(cursor); }
+    compose({}, "\u00f4", -1, 1);
+    QCOMPARE(editor.toPlainText(), QString("\u00f4\n\U0001F389\n\u00f4"));
+    compose({}, {}, -1, 1);
+    QCOMPARE(editor.toPlainText(), QString("\n\U0001F389\n"));
+    editor.setPlainText("one one");
+    at(0, 3);
+    editor.addNextOccurrence();
+    compose("o", {});
+    compose({}, "\u00f4");
+    QCOMPARE(editor.toPlainText(), QString("\u00f4 \u00f4"));
+    editor.undoText();
+    QCOMPARE(editor.toPlainText(), QString("one one"));
+    editor.setPlainText("aaaa");
+    at(0, 2);
+    editor.addNextOccurrence();
+    compose("o", {});
+    compose({}, "\u00f4");
+    QCOMPARE(editor.toPlainText(), QString("\u00f4\u00f4"));
+    editor.undoText();
+    QCOMPARE(editor.toPlainText(), QString("aaaa"));
+    editor.setPlainText("ab\nab"); // only the last has two letters before it, then a letter behind both
+    at(1, 1);
+    auto after = editor.textCursor();
+    after.setPosition(2);
+    editor.useCursor(after);
+    compose({}, "X", -2, 2);
+    QCOMPARE(editor.toPlainText(), QString("X\nab"));
+    editor.setPlainText("ab\nab");
+    at(1, 1);
+    after.setPosition(4);
+    editor.useCursor(after);
+    compose({}, "X", 0, 1);
+    QCOMPARE(editor.toPlainText(), QString("aX\naX"));
+    // A cursor in lines that are folded away is gone.
+    editor.setPlainText("\\section{A}\nsecret\n\\section{B}\nb");
+    at(12, 12);
+    editor.addCursor(1);
+    editor.addCursor(1);
+    QVERIFY(editor.toggleFold(0));
+    QTest::keyClicks(&editor, "X");
+    QVERIFY(editor.toPlainText().contains("\nsecret\n"));
+    // Far apart.
+    editor.setPlainText(QString("some words on a line\n").repeated(2000));
+    at(0, 0);
+    auto end = editor.textCursor();
+    end.movePosition(QTextCursor::End);
+    editor.useCursor(end);
+    QTest::keyClicks(&editor, "abcdefghij");
+    QVERIFY(editor.toPlainText().startsWith("abcdefghij") && editor.toPlainText().endsWith("abcdefghij"));
+    // Alt+click adds and takes away; a plain click leaves one; any other command works at one cursor.
+    editor.setPlainText("first\nsecond\nthird");
+    at(0, 0);
+    const auto place = [&](int line) { return editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(line))).center(); };
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::AltModifier, place(2));
+    QCOMPARE(editor.m_cursors.size(), 1);
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::AltModifier, place(0));
+    QVERIFY(editor.m_cursors.isEmpty());
+    editor.addCursor(-1);
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, {}, place(1));
+    QVERIFY(editor.m_cursors.isEmpty());
+    editor.addCursor(1);
+    editor.duplicateLines();
+    QVERIFY(editor.m_cursors.isEmpty());
+}
+
+// One file that needs no other: a PDF with the text in it, and HTML without anything a document could run.
+void Tests::markdownExport()
+{
+    QTemporaryDir dir;
+    QImage red(40, 20, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    QVERIFY(red.save(dir.filePath("red.png")));
+    write(dir.filePath("secret.txt"), "TOPSECRET");
+    {
+        QPdfWriter page(dir.filePath("page.png")); // a PDF is no picture, whatever it is called
+        QPainter(&page).drawText(100, 100, "TOPSECRET");
+    }
+    QVERIFY(red.scaled(100, 4000).save(dir.filePath("tall.png")));
+    Editor editor;
+    editor.setMarkdown(true);
+    editor.setProperty("path", dir.filePath("note.md"));
+    QString text = "---\nx: 1\n---\n# Ghi ch\u00fa & k\u1ebft qu\u1ea3\n\nSome **bold** <b>html</b> [site](https://example.com/?a=1&b=2), [bad](javascript:alert(1)) and `a<b`.\n\n![red](red.png) ![no](secret.txt)\n\n![tall](tall.png)\n\n"
+        "> [!WARNING]\n> Careful.\n\n- one\n  1. inner\n- [x] done\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n```python\nif x < 1:\n\n    pass\n```\n\n```sh\nls\n```\n\n<script>alert(2)</script>\n\n"
+        "[sly](< javascript:void(0)>) [x](<vbscript:x>) [up](../b%20c.md#d) ![page](page.png)\n\n1. first\n   > quoted\n2. second\n\n>     inside\n\n    outside\n\n# A\n\n# A-1\n\n# A\n\n";
+    for (int i = 0; i < 60; ++i)
+    {
+        text += QString("## Part %1\n\n").arg(i) + QString("word ").repeated(40 + i * 7) + QString("end%1.\n\n").arg(i);
+        if (i % 3 == 0) text += "| head | b |\n|---|---|\n" + QString("| cell | 2 |\n").repeated(i == 30 ? 90 : 5) + '\n';
+    }
+    editor.setPlainText(text);
+    QSignalSpy notice(&editor, &Editor::notice);
+    setLightTheme(false);
+    for (const QString name : {"out.html", "out.pdf"}) editor.exportMarkdown(dir.filePath(name));
+    QTRY_COMPARE(notice.size(), 2);
+    QCOMPARE(notice[0][0].toString(), "Exported out.html");
+    QCOMPARE(notice[1][0].toString(), "Exported out.pdf");
+    QVERIFY(!lightTheme());
+    QFile file(dir.filePath("out.html"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString html = QString::fromUtf8(file.readAll());
+    for (const QString &part : {"<title>Ghi ch\u00fa &amp; k\u1ebft qu\u1ea3</title>", "<h1 id=\"ghi-ch\u00fa--k\u1ebft-qu\u1ea3\">", "<strong>bold</strong>", "<a href=\"https://example.com/?a=1&amp;b=2\">site</a>", "<code>a&lt;b</code>",
+             "src=\"data:image/png;base64,", "class=\"callout\"", "<ul>\n<li>one\n<ol>\n<li>inner</li></ol>\n</li>\n<li class=\"task\"><input type=\"checkbox\" disabled checked> done</li></ul>",
+             "<th style=\"text-align:right\">b</th>", "x &lt; ", "</code></pre>\n<pre><code>ls</code></pre>", ">sly x <a href=\"../b%20c.md#d\">up</a> page<", "<li>first<blockquote>\n<p>quoted</p>\n</blockquote>\n</li>\n<li>second</li>", "inside</code></pre>\n</blockquote>\n<pre><code>outside", "id=\"a\"", "id=\"a-1\"", "id=\"a-2\"", "background:#FFFFFF"})
+        QVERIFY2(html.contains(part), qPrintable(part + "\n" + html.section("<body>", 1).left(3000)));
+    for (const QString &part : {"javascript:", "vbscript:", "<script", "TOPSECRET", "VE9QU0VDUkVU", "x: 1"}) QVERIFY2(!html.contains(part), qPrintable(part));
+    const auto pdf = Poppler::Document::load(dir.filePath("out.pdf"));
+    QVERIFY(pdf && pdf->numPages() > 3);
+    QCOMPARE(pdf->info("Title"), "Ghi ch\u00fa & k\u1ebft qu\u1ea3");
+    QString all;
+    for (int i = 0; i < pdf->numPages(); ++i)
+    {
+        // A heading never ends a page: behind it comes at least its text, and then the number of the page.
+        const std::unique_ptr<Poppler::Page> page(pdf->page(i));
+        const QStringList lines = page->text({}).trimmed().split('\n');
+        QCOMPARE(lines.last().trimmed(), QString::number(i + 1));
+        QVERIFY2(!lines.value(lines.size() - 2).startsWith("Part "), qPrintable(lines.join('\n')));
+        QVERIFY2(!lines.value(0).startsWith("cell"), qPrintable(lines.join('\n'))); // a table goes on under its head
+        all += page->text({}) + '\n';
+    }
+    for (int i = 0; i < 60; ++i) QVERIFY2(all.contains(QString("end%1.").arg(i)), qPrintable(QString("lost: %1").arg(i)));
+    QCOMPARE(all.count("cell"), 19 * 5 + 90);
+    QVERIFY(all.contains("Careful."));
+    editor.exportMarkdown(dir.filePath("nowhere/out.pdf"));
+    QTRY_COMPARE(notice.size(), 3);
+    QVERIFY(notice[2][0].toString().startsWith("Could not write out.pdf"));
+    QVERIFY(QTest::qWaitFor([&] { return !editor.findChild<QWidget *>("markdownExport"); }));
+    // By the menu: beside the source, and never over a document that is open.
+    write(dir.filePath("menu.md"), "# Menu\n");
+    Window window;
+    window.show();
+    QVERIFY(!window.m_exportMenu->actions().first()->isEnabled());
+    QVERIFY(window.openSource(dir.filePath("menu.md")));
+    const auto choose = [&](const QString &name)
+    {
+        QTimer::singleShot(0, &window, [&window, name]
+        {
+            auto *dialog = window.findChild<QFileDialog *>();
+            if (!name.isEmpty()) dialog->selectFile(name);
+            static_cast<QDialog *>(dialog)->accept();
+        });
+        window.m_exportMenu->actions().last()->trigger();
+    };
+    const bool native = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    choose({});
+    QTRY_VERIFY(QFileInfo::exists(dir.filePath("menu.html")));
+    QTRY_COMPARE(window.m_status->text(), "Exported menu.html");
+    QVERIFY(window.openSource(dir.filePath("menu.html")));
+    QVERIFY(window.openSource(dir.filePath("menu.md")));
+    QTimer::singleShot(200, &window, [] { if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click(); });
+    choose({});
+    QVERIFY(window.m_status->text().startsWith("menu.html is open here"));
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, native);
+}
+
+void Tests::markdownExtras()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("a.md");
+    write(path, "Good :tada: at 10:30:15, :no_such: and `:tada:`\n\n```python\na = 1\n  b\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nEnd\n");
+    QDir(dir.path()).mkdir("notes");
+    write(dir.filePath("notes/My plan.md"), "Before\n\n# The *big* plan\n");
+    QSettings().setValue("markdownView", "read");
+#ifndef Q_OS_WIN
+    // Stands in for mmdr.
+    QTemporaryDir bin;
+    QImage drawing(40, 20, QImage::Format_ARGB32);
+    drawing.fill(Qt::red);
+    QVERIFY(drawing.save(bin.filePath("red.png")));
+    write(bin.filePath("mmdr"), QString("#!/bin/sh\nread -r first\n[ \"$first $1 $2 $3 $4\" = 'flowchart LR -i - -o out.png' ] && grep -q background config.json && cp '%1' \"$4\"\n").arg(bin.filePath("red.png")).toUtf8());
+    QVERIFY(QFile::setPermissions(bin.filePath("mmdr"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    const QByteArray oldPath = qgetenv("PATH");
+    qputenv("PATH", bin.path().toUtf8() + ':' + oldPath);
+    const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+#endif
+    Window window;
+    window.resize(1000, 700);
+    window.show();
+    QVERIFY(window.openSource(path));
+    auto *editor = window.currentEditor();
+    auto *view = editor->findChild<MarkdownView *>();
+    QCOMPARE(view->m_code.size(), 2); // one behind the other, yet two boxes
+    QVERIFY(view->codeBox(view->m_code[0]).bottom() + 4 < view->codeBox(view->m_code[1]).top());
+    QVERIFY(view->toPlainText().startsWith("Good \U0001F389 at 10:30:15, :no_such: and :tada:"));
+#ifndef Q_OS_WIN
+    QTRY_VERIFY(!view->toPlainText().contains("flowchart"));
+    QCOMPARE(view->m_code.size(), 1);
+#endif
+    // The button over the code under the pointer.
+    auto *copy = view->findChild<QToolButton *>("copyCode");
+    QVERIFY(!copy->isVisible());
+    const auto point = [&]
+    {
+        const QPointF at = view->codeBox(view->m_code.first()).center();
+        QMouseEvent move(QEvent::MouseMove, at, view->viewport()->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &move);
+        return copy->isVisible();
+    };
+    QTRY_VERIFY(point());
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(QApplication::clipboard()->text(), QString("a = 1\n  b"));
+    // Fences shown as code keep their words; a view that is closed while a diagram is drawn does not hear of it.
+    editor->setPlainText("Text\n\n    ~~~python\n    x\n    ~~~\n");
+    view->refresh();
+    QVERIFY(view->toPlainText().contains("~~~python\nx"));
+    // :emoji and [[note while writing.
+    window.activateWindow();
+    editor->setReading(false);
+    editor->setFocus();
+    editor->setPlainText("a b a");
+    QTest::keyClick(editor, Qt::Key_J, Qt::AltModifier);
+    QTest::keyClick(editor, Qt::Key_J, Qt::AltModifier);
+    QCOMPARE(editor->m_cursors.size(), 1);
+    auto *popup = editor->findChild<QCompleter *>()->popup();
+    editor->setPlainText("");
+    QTest::keyClicks(editor, ":tad");
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(editor->toPlainText(), QString("\U0001F389"));
+    editor->setPlainText("");
+    QTest::keyClicks(editor, "| :--");
+    QVERIFY(!popup->isVisible());
+    editor->setPlainText("");
+    QTest::keyClicks(editor, "[[plan");
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(editor->toPlainText(), QString("[The big plan](notes/My%20plan.md)"));
+#ifndef Q_OS_WIN
+    write(bin.filePath("mmdr"), "#!/bin/sh\nexec sleep 5\n");
+    {
+        Editor closing;
+        closing.setMarkdown(true);
+        closing.setPlainText("```mermaid\npie\n```\n");
+        closing.show();
+        closing.setReading(true);
+        QTest::qWait(100);
+    }
+#endif
+    editor->document()->setModified(false);
+    QSettings().remove("markdownView");
 }
 
 void Tests::markdownBeside()

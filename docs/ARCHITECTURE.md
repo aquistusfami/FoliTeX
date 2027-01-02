@@ -116,6 +116,10 @@ marks. Sizes follow Inkdrop's preview style sheet (`@inkdropapp/css`, MIT). Form
 typeset in one background `pdflatex -no-shell-escape` run with restricted file access.
 `loadResource()` loads nothing: pictures are read only from local files. In Split the view takes
 the right half of the editor. Typing aids are in `src/mdtyping.cpp`, modelled on Inkdrop's.
+`src/mdexport.cpp` exports with a `MarkdownView` that is never shown: the PDF is painted from the same
+document as the page, the HTML is written from the parsed one.
+Mermaid blocks go to `mmdr`, if installed; `mermaid-cli` is left out because its browser would load
+what a document names. `src/cursors.cpp` keeps the cursors beside `textCursor()` and edits at all of them.
 
 ## Typst and live editing
 
