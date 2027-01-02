@@ -4527,7 +4527,7 @@ void Tests::terminalPanel()
         QSKIP("No embedded terminal");
     }
     QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
-    const QPointer<QWidget> terminal = tab->m_terminal;
+    const QPointer<QWidget> terminal = tab->terminalWidget();
     QVERIFY(terminal);
     QTest::keyClicks(QApplication::focusWidget(), "echo ready > shell.txt");
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
@@ -4546,14 +4546,14 @@ void Tests::terminalPanel()
 #endif
     toggle();
     QCOMPARE(panel->currentWidget(), tab);
-    QCOMPARE(tab->m_terminal, terminal);
+    QCOMPARE(tab->terminalWidget(), terminal.data());
     QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
     toggle();
     QVERIFY(!panel->isVisible());
     QTRY_VERIFY(editor->hasFocus());
     toggle();
     QTRY_VERIFY(window.isInTerminal(QApplication::focusWidget()));
-    QCOMPARE(tab->m_terminal, terminal);
+    QCOMPARE(tab->terminalWidget(), terminal.data());
     QTest::keyClick(window.windowHandle(), Qt::Key_J, Qt::ControlModifier); // a new line in the prompt of an agent
     QVERIFY(panel->isVisible());
 #ifdef FOLITEX_TERMINAL
@@ -5328,14 +5328,14 @@ void Tests::windowsAgentTerminal()
     panel.m_agents->setCurrentIndex(index);
     panel.start();
     QVERIFY(panel.running());
-    QPointer<WindowsTerminal> terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    QPointer<WindowsTerminal> terminal = qobject_cast<WindowsTerminal *>(panel.terminalWidget());
     QVERIFY(terminal);
     QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 30000 /* a busy CI runner starts cmd.exe slowly */);
     panel.send("fixture input");
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(project.filePath("terminal-result.txt")), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(!panel.running(), 5000);
     panel.start();
-    terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    terminal = qobject_cast<WindowsTerminal *>(panel.terminalWidget());
     QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Terminal fixture ready"), 30000);
     // Pasted line breaks reach the program as Enter once confirmed, and do nothing when declined.
     auto pasteLines = [&](QMessageBox::StandardButton answer)
@@ -5354,7 +5354,7 @@ void Tests::windowsAgentTerminal()
     write(bin.filePath("claude.cmd"), "@echo off\r\nfor /l %%i in (1,1,300) do echo row-%%i.\r\necho Rows done\r\n"
         "set /p A=\r\nset /p B=\r\n>terminal-result.txt echo %A%/%B%\r\nset /p C=\r\n");
     panel.start();
-    terminal = qobject_cast<WindowsTerminal *>(panel.m_terminal.data());
+    terminal = qobject_cast<WindowsTerminal *>(panel.terminalWidget());
     QTRY_VERIFY_WITH_TIMEOUT(terminal && terminal->screenText().contains("Rows done"), 10000);
     QVERIFY(!terminal->screenText().contains("row-100."));
     // Scroll back to lines that have left the screen, select one and copy it.
@@ -5445,7 +5445,7 @@ void Tests::agentTerminal()
     QVERIFY(read(source).contains("% unsaved"));
     // The panel grows so the agent's TUI gets usable room, and the terminal follows its size.
     QVERIFY(window.m_vertical->sizes().value(1) * 100 >= (window.m_vertical->sizes().value(0) + window.m_vertical->sizes().value(1)) * 44);
-    auto *terminal = qobject_cast<QTermWidget *>(window.m_agent->m_terminal.data());
+    auto *terminal = qobject_cast<QTermWidget *>(window.m_agent->terminalWidget());
     QVERIFY(terminal);
     QTRY_VERIFY_WITH_TIMEOUT(terminal->screenLinesCount() >= 12, 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!read(log + ".args").isEmpty(), 5000);

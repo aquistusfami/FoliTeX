@@ -1,5 +1,4 @@
 #include "agent.h"
-#include "editor.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -11,15 +10,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QTimer>
 #include <QVBoxLayout>
-#ifdef FOLITEX_TERMINAL
-#include <qtermwidget.h>
-#endif
-#ifdef FOLITEX_WINDOWS_TERMINAL
-#include "winterminal.h"
-#include <QKeyEvent>
-#endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -52,15 +43,6 @@ QList<AgentPanel::Agent> AgentPanel::installedAgents()
         if (!path.isEmpty()) found.append({agent.name, path, agent.promptFlag});
     }
     return found;
-}
-
-bool TerminalPanel::embedded()
-{
-#if defined(FOLITEX_TERMINAL) || defined(FOLITEX_WINDOWS_TERMINAL)
-    return true;
-#else
-    return false;
-#endif
 }
 
 TerminalPanel::TerminalPanel(std::function<QString()> directory, QWidget *parent)
@@ -116,9 +98,9 @@ void AgentPanel::refresh()
     for (const Agent &agent : installedAgents()) m_agents->addItem(agent.name, QStringList{agent.program, agent.promptFlag});
     if (int i = m_agents->findText(chosen); i >= 0) m_agents->setCurrentIndex(i);
     const bool any = m_agents->count();
-    m_agents->setEnabled(any && !m_terminal);
+    m_agents->setEnabled(any && !running());
     for (auto *button : findChildren<QPushButton *>()) button->setEnabled(any);
-    if (m_terminal) return;
+    if (running()) return;
     m_hint->setToolTip(any ? QDir::toNativeSeparators(directory()) : QString());
     m_hint->setText(any ? QString("Runs the agent in %1. Files it edits reload here; Ctrl+Z undoes a reload.%2")
                               .arg(QDir(directory()).dirName(),
@@ -141,32 +123,7 @@ QStringList AgentPanel::command(const QString &prompt) const
 void AgentPanel::send(const QString &prompt)
 {
     if (program().isEmpty()) { refresh(); return; } // the hint says what to install
-#ifdef FOLITEX_WINDOWS_TERMINAL
-    if (m_terminal)
-    {
-        auto *terminal = static_cast<WindowsTerminal *>(m_terminal.data());
-        emit starting();
-        terminal->paste(prompt);
-        QTimer::singleShot(150, terminal, [terminal]
-        {
-            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-            QCoreApplication::sendEvent(terminal, &enter);
-        });
-        terminal->setFocus();
-        return;
-    }
-#endif
-#ifdef FOLITEX_TERMINAL
-    if (auto *terminal = qobject_cast<QTermWidget *>(m_terminal.data()))
-    {
-        emit starting();
-        terminal->sendText(prompt);
-        // Enter on its own, so a TUI that takes fast input for a paste still submits it.
-        QTimer::singleShot(150, terminal, [terminal] { terminal->sendText("\r"); });
-        terminal->setFocus();
-        return;
-    }
-#endif
+    if (session() && session()->sendPrompt(prompt)) return;
     start(prompt);
 }
 
@@ -174,9 +131,10 @@ void AgentPanel::start(const QString &prompt)
 {
     const QString exe = program();
     if (exe.isEmpty()) return;
+    const QString name = m_agents->currentText();
 #ifdef FOLITEX_WINDOWS_TERMINAL
     const bool shim = exe.endsWith(".cmd", Qt::CaseInsensitive) || exe.endsWith(".bat", Qt::CaseInsensitive);
-    launch(exe, shim ? QStringList() : command(prompt));
+    launch(TerminalSession::Kind::Agent, name, exe, shim ? QStringList() : command(prompt));
     m_stop->show();
     m_agents->setEnabled(false);
     if (shim && !prompt.isEmpty())
@@ -186,59 +144,40 @@ void AgentPanel::start(const QString &prompt)
         m_hint->show();
     }
 #else
-    launch(exe, command(prompt));
+    launch(TerminalSession::Kind::Agent, name, exe, command(prompt));
 #endif
 }
 
-void TerminalPanel::launch(const QString &exe, const QStringList &args)
+void TerminalPanel::launch(TerminalSession::Kind kind, const QString &name, const QString &exe, const QStringList &args)
 {
-#if defined(FOLITEX_WINDOWS_TERMINAL) || defined(FOLITEX_TERMINAL)
+    if (!embedded())
+    {
+        emit starting();
+        openTerminal(exe, args);
+        return;
+    }
     stop();
-#ifdef FOLITEX_WINDOWS_TERMINAL
-    auto *terminal = new WindowsTerminal(this);
-    connect(terminal, &WindowsTerminal::finished, this, &TerminalPanel::finished);
-#else
-    auto *terminal = new QTermWidget(0, this);
-    // QTermWidget asks to save the scrollback when its program ends with an error, as agents do on Ctrl+C.
-    terminal->setShellProgram("/bin/sh");
-    terminal->setArgs(QStringList{"-c", "trap : INT; \"$@\"; exit 0", "agent", exe} + args);
-    terminal->setWorkingDirectory(directory());
-    terminal->setEnvironment({"TERM=xterm-256color", "COLORTERM=truecolor"});
-    terminal->setColorScheme(lightTheme() ? ":/folitex-light.colorscheme" : ":/folitex-dark.colorscheme");
-    terminal->setTerminalFont(monoFont());
-    terminal->setScrollBarPosition(QTermWidget::ScrollBarRight);
-    connect(terminal, &QTermWidget::finished, this, [this] { emit finished({}); });
-#endif
-    m_hint->hide();
-    m_layout->addWidget(terminal, 1);
-    m_terminal = terminal;
-    m_start->setText("Restart");
-    emit starting();
-#ifdef FOLITEX_WINDOWS_TERMINAL
-    terminal->start(exe, args, directory());
-#else
-    terminal->startShellProgram();
-#endif
-    terminal->setFocus();
-#else
-    emit starting();
-    openTerminal(exe, args);
-#endif
+    m_session = new TerminalSession(kind, name, directory(), this);
+    connect(m_session, &TerminalSession::widgetCreated, this, [this](QWidget *terminal)
+    {
+        m_hint->hide();
+        m_layout->addWidget(terminal, 1);
+        m_start->setText("Restart");
+    });
+    connect(m_session, &TerminalSession::starting, this, &TerminalPanel::starting);
+    connect(m_session, &TerminalSession::finished, this, &TerminalPanel::finished);
+    m_session->launch(exe, args, this);
 }
 
 void TerminalPanel::stop()
 {
-    QWidget *terminal = m_terminal;
-    m_terminal = nullptr;
-    if (!terminal) return;
-    terminal->disconnect(this);
-#ifdef FOLITEX_WINDOWS_TERMINAL
-    static_cast<WindowsTerminal *>(terminal)->stop();
-#endif
-    const bool focused = terminal->isAncestorOf(QApplication::focusWidget());
-    terminal->hide();
+    if (!m_session) return;
+    const QWidget *terminal = m_session->widget();
+    const bool focused = terminal && terminal->isAncestorOf(QApplication::focusWidget());
+    m_session->stop();
+    m_session->deleteLater();
+    m_session = nullptr;
     if (focused) m_start->setFocus(); // not whatever comes next in the window
-    terminal->deleteLater(); // closes the pty, which hangs up the session
     m_hint->show();
     m_start->setText("Start");
 }
@@ -379,8 +318,8 @@ void ShellPanel::start(bool external)
     if (external) openTerminal(exe, args);
     else
     {
-        launch(exe, args);
-        setFocusProxy(m_terminal);
+        launch(TerminalSession::Kind::Shell, QFileInfo(exe).completeBaseName(), exe, args);
+        setFocusProxy(terminalWidget());
     }
 #endif
 }

@@ -1,6 +1,5 @@
 #pragma once
-#include <QWidget>
-#include <QPointer>
+#include "terminalsession.h"
 #include <functional>
 
 class QComboBox;
@@ -14,25 +13,27 @@ class TerminalPanel : public QWidget
     Q_OBJECT
     friend class Tests;
 public:
-    static bool embedded();
+    static bool embedded() { return TerminalSession::embedded(); }
     QString directory() const { return m_directory(); }
-    bool running() const { return !m_terminal.isNull(); }
+    bool running() const { return m_session && m_session->running(); }
 signals:
     void starting();
     void finished(const QString &error);
 protected:
     explicit TerminalPanel(std::function<QString()> directory, QWidget *parent);
-    void launch(const QString &exe, const QStringList &args);
+    void launch(TerminalSession::Kind kind, const QString &name, const QString &exe, const QStringList &args);
     void openTerminal(const QString &exe, const QStringList &args);
     virtual void stop();
+    TerminalSession *session() const { return m_session; }
+    QWidget *terminalWidget() const { return m_session ? m_session->widget() : nullptr; }
     QHBoxLayout *m_row;
     QPushButton *m_start;
     QPushButton *m_external;
     QLabel *m_hint;
-    QPointer<QWidget> m_terminal;
 private:
     std::function<QString()> m_directory;
     QVBoxLayout *m_layout;
+    TerminalSession *m_session = nullptr;
 };
 
 class ShellPanel : public TerminalPanel
