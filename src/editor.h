@@ -17,6 +17,7 @@ class QLabel;
 void setLightTheme(bool on);
 bool lightTheme();
 QColor themeColor(const QString &dark);
+QPixmap iconPixmap(const QString &name, const QString &color = "#BEC9C6", int size = 18); // of src/icons (window.cpp)
 QFont monoFont(double points = 10); // the one fixed-width face of the editor, logs, diffs and terminal
 QString themed(QString text); // every mapped #RRGGBB in a style sheet or SVG
 
@@ -59,6 +60,8 @@ public:
     explicit LatexHighlighter(QTextDocument *document);
 protected:
     void highlightBlock(const QString &text) override;
+private:
+    void highlightMarkdown(const QString &text);
 };
 
 struct ProjectSource { QString path, text; };
@@ -75,13 +78,28 @@ struct OutlineEntry
     QString title;
 };
 
+class MarkdownView;
+
 class Editor : public QTextEdit
 {
     Q_OBJECT
+    friend class Tests;
 public:
     explicit Editor(QWidget *parent = nullptr);
     bool typst() const { return document()->property("typst").toBool(); }
     void setTypst(bool on);
+    bool markdown() const { return document()->property("markdown").toBool(); }
+    void setMarkdown(bool on);
+    bool latex() const { return !typst() && !markdown(); }
+    // Markdown only: the document set for reading, over the source. goToLine() and editing go back to the source.
+    bool reading() const;
+    void setReading(bool on);
+    bool beside() const { return m_beside; } // the page is shown on the right of the source
+    void setBeside(bool on);
+    QRect pageRect() const;
+    enum class TableStep { NextCell, PreviousCell, Down, AddRow, AddColumn, DeleteRow, DeleteColumn, Left, Centre, Right, Format };
+    bool editTable(TableStep step); // of a Markdown table
+    void markLines(const QString &mark); // "#", "-", "- [ ]" or ">" before the selected lines
     void goToLine(int line, int column = 0);
     // Inverse search: SyncTeX puts everything in a beamer frame on \end{frame}, so find the clicked
     // PDF word (scored by its neighbours) inside the frame around the line; falls back to the line.
@@ -125,7 +143,7 @@ public:
     void deleteLines();
     void closeEnvironment();
     static QString closingFor(const QString &textBefore);
-    static QList<OutlineEntry> outline(const QString &text, bool typst = false);
+    static QList<OutlineEntry> outline(const QString &text, bool typst = false, bool markdown = false);
     void setWordWrap(bool on);
     static inline bool selectionBarEnabled = true; // View > Selection toolbar, shared by all editors
     // Build problems shown as squiggles with a tooltip: (1-based line, is error, message).
@@ -156,6 +174,7 @@ signals:
     void agentRequested(); // the selection bar's Ask agent button
     void wordWrapToggled(bool on);
     void previewReady();
+    void readingChanged();
     void notice(const QString &text); // for the status bar
     void openRequested(const QString &path); // a file dropped on the text
     void fontZoomRequested(int steps); // Ctrl+wheel; the window resizes every editor
@@ -174,7 +193,7 @@ protected:
     bool canInsertFromMimeData(const QMimeData *source) const override;
     void insertFromMimeData(const QMimeData *source) override;
 private:
-    enum class Context { Command, Environment, Reference, Citation, Name };
+    enum class Context { Command, Environment, Reference, Citation, Name, Slash, Language, Alert };
     QCompleter *m_completion;
     Context m_context = Context::Command;
     QList<QTextCursor> m_placeholders;
@@ -222,6 +241,7 @@ private:
     std::pair<QTextBlock, QTextBlock> selectedLines() const;
     void scan();
     SmoothScroll *m_smooth;
+    MarkdownView *m_reader = nullptr;
     QWidget *m_gutter;
     int gutterWidth() const;
     void updateGutterGeometry();
@@ -269,6 +289,20 @@ private:
     void showCursor();
     bool moveAtEdges(QKeyEvent *event);
     bool nextTypstItem();
+    // Markdown (mdtyping.cpp).
+    bool enterMarkdown();
+    bool shiftItems(bool out);
+    void renumberLists(const QTextBlock &around);
+    bool sameNumbers(const QTextBlock &item) const;
+    bool dropEmptyMark();
+    bool surround(QChar mark);
+    bool pasteLink(const QString &pasted);
+    void commentMarkdown();
+    void addTableMenu(QMenu *menu);
+    QStringList markdownWords(const QString &before, QString &prefix);
+    void completeMarkdown(QTextCursor cursor, const QString &text);
+    bool fenceOpen(const QTextBlock &block) const; // a code fence goes on behind this line
+    bool m_beside = false;
     bool rawAt(int position) const;
     bool m_composing = false; // an input method has unfinished text
     QList<QTextCursor> m_innerFolds; // folded lines inside a fold

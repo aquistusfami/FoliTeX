@@ -16,6 +16,7 @@ class QMenuBar;
 class Palette;
 class Editor;
 #include <QProcess>
+#include <QSettings>
 #include <QTabWidget>
 #include <QPlainTextEdit>
 #include <QLabel>
@@ -83,8 +84,10 @@ public:
     void notify(const QString &text) { keepStatus(text); }
     ~Window() override;
     bool openSource(const QString &path);
-    void openPdf(const QString &path);
+    void openPdf(const QString &path, bool asked = true); // not asked for: a Markdown page beside its source keeps its room
     Editor *currentEditor() const;
+    bool onlyReading();
+    void updateMarkdownSwitch();
     PdfView *pdfView() const { return m_pdf; }
     QTreeWidget *outlineView() const { return m_outline; }
     QTreeView *filesView() const { return m_files; }
@@ -160,7 +163,7 @@ private:
     void inverseSync(int page, double x, double y, const QStringList &words, int clicked);
     void reloadSource(Editor *editor);
     void watchSource(const QString &path);
-    bool isInAgentTerminal(QWidget *widget) const;
+    bool isInTerminal(QWidget *widget) const;
     void citeZotero();
     QString insertCitation(const QString &file, const QString &bib);
     void importZip();
@@ -196,8 +199,9 @@ private:
     PdfView *m_pdf;
     QWidget *m_pdfPane;
     QPlainTextEdit *m_log;
-    QTabWidget *m_panel; // Problems, Output, Agent and Search under the editor
+    QTabWidget *m_panel; // Problems, Output, Agent, Terminal, Search and Git under the editor
     class AgentPanel *m_agent;
+    class ShellPanel *m_shell;
     class GitPanel *m_git = nullptr;
     QTreeWidget *m_problemsView;
     QToolButton *m_errorCount;
@@ -214,6 +218,9 @@ private:
     QDateTime m_problemsTime; // when m_problems were read
     QComboBox *m_engine;
     QLabel *m_typstLabel;
+    QWidget *m_language;
+    QWidget *m_markdownSwitch;
+    QAction *m_readAction, *m_besideAction;
     QPushButton *m_build;
     QToolButton *m_darkButton;
     QToolButton *m_fitButton;
@@ -224,6 +231,12 @@ private:
     QIcon m_runIcon;
     QAction *m_wrapAction;
     bool m_wordWrap = false;
+    bool m_proseWrap = QSettings().value("markdownWrap", true).toBool();
+    void toggleWordWrap(bool on);
+    void setMarkdownView(const QString &view);
+    QString m_markdownEdit = QSettings().value("markdownView").toString() == "split" ? "split" : "edit"; // where Ctrl+E goes back to
+    void coverPdf();
+    bool m_pdfCovered = false, m_pdfReturns = false;
     QWidget *m_topBar; // the optional menu row
     QWidget *m_header; // above the editor: title, engine, Build, menu
     QWidget *m_footer; // below it: build status, problem counts, cursor position

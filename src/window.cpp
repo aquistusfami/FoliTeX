@@ -75,6 +75,11 @@ static bool isTypst(const QString &path)
     return path.endsWith(".typ", Qt::CaseInsensitive);
 }
 
+static bool isMarkdown(const QString &path)
+{
+    return path.endsWith(".md", Qt::CaseInsensitive) || path.endsWith(".markdown", Qt::CaseInsensitive);
+}
+
 #ifdef Q_OS_WIN
 struct BuildRunner::WindowsBuildJob
 {
@@ -510,7 +515,7 @@ void BuildRunner::stop()
 }
 
 // An icon of the bundled set (src/icons, by name) in one colour; 3x density stays sharp at fractional scales.
-static QPixmap iconPixmap(const QString &name, const QString &color = "#BEC9C6", int size = 18)
+QPixmap iconPixmap(const QString &name, const QString &color, int size)
 {
     QFile file(":/icons/" + name + ".svg");
     if (!file.open(QIODevice::ReadOnly)) return {};
@@ -658,7 +663,7 @@ Window::Window() : m_runner(this)
     // Keys that only the text answers to; elsewhere, as in the agent's terminal, they keep their own meaning.
     auto addTyping = [this, &add](const QString &title, const QKeySequence &keys, auto handler)
     {
-        auto *action = add(title, keys, handler);
+        auto *action = add(title, keys, [this, handler] { if (!onlyReading()) handler(); });
         action->setShortcutContext(Qt::WidgetShortcut);
         m_editorActions << action;
     };
@@ -666,7 +671,7 @@ Window::Window() : m_runner(this)
     auto focusedEditor = [this]() -> Editor *
     {
         auto *editor = currentEditor();
-        return editor && (!m_viaShortcut || editor->hasFocus()) ? editor : nullptr;
+        return editor && (!m_viaShortcut || editor->hasFocus()) && !onlyReading() ? editor : nullptr;
     };
     auto insert = [focusedEditor](const QString &text) { return [focusedEditor, text] { if (auto *editor = focusedEditor()) editor->insertTemplate(text); }; };
     auto find = [this](bool backwards)
@@ -686,6 +691,7 @@ Window::Window() : m_runner(this)
         }
         auto *editor = currentEditor();
         if (!editor) return;
+        editor->setReading(false); // the search goes through the source
         if (editor->textCursor().hasSelection() && !editor->textCursor().selectedText().contains(QChar::ParagraphSeparator))
             m_find->setText(editor->textCursor().selectedText());
         m_replaceToggle->setChecked(replace);
@@ -847,9 +853,10 @@ Window::Window() : m_runner(this)
     add("Item", QKeySequence("Ctrl+Shift+I"), insert("\\item "));
     add("Environment…", QKeySequence("Ctrl+E"), [this, focusedEditor]
     {
+        if (currentEditor() && currentEditor()->markdown() && m_viaShortcut) { m_readAction->trigger(); return; } // as in Obsidian
         auto *editor = focusedEditor();
         if (!editor) return;
-        if (!editor->textCursor().hasSelection() || editor->typst()) { editor->insertEnvironment(); return; }
+        if (!editor->textCursor().hasSelection() || !editor->latex()) { editor->insertEnvironment(); return; }
         const QString name = askEnvironment(this, "Wrap in environment", "itemize", "Wrap");
         if (!name.isEmpty()) editor->wrapInEnvironment(name);
     });
@@ -870,7 +877,7 @@ Window::Window() : m_runner(this)
     {
         auto *editor = currentEditor();
         if (editor && !editor->pasteAsLatex(QApplication::clipboard()->text()))
-            m_status->setText(editor->typst() ? "Paste as LaTeX is for LaTeX files" : "Copy text or spreadsheet cells first");
+            m_status->setText(!editor->latex() ? "Paste as LaTeX is for LaTeX files" : "Copy text or spreadsheet cells first");
     });
     addTyping("Picture…", {}, [this]
     {
@@ -900,7 +907,7 @@ Window::Window() : m_runner(this)
         auto cursor = editor->textCursor();
         QString inner = cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
         int start = cursor.selectionStart();
-        const bool typst = editor->typst();
+        const bool typst = !editor->latex();
         cursor.beginEditBlock();
         cursor.insertText((typst ? "\"" : "`") + inner + (typst ? "\"" : "'"));
         cursor.endEditBlock();
@@ -978,6 +985,18 @@ Window::Window() : m_runner(this)
         updatePanelActions();
     });
     add("Toggle PDF", QKeySequence("Ctrl+\\"), [this] { m_pdfPane->setVisible(!m_pdfPane->isVisible()); });
+    add("Terminal", QKeySequence("Ctrl+`"), [this]
+    {
+        if (m_panel->currentWidget() == m_shell && isInTerminal(QApplication::focusWidget()))
+        {
+            showPanel(false);
+            if (auto *editor = currentEditor()) editor->setFocus();
+            return;
+        }
+        m_panel->setCurrentWidget(m_shell);
+        showPanel();
+        m_shell->setFocus();
+    });
     add("Git", QKeySequence("Ctrl+Alt+G"), [this]
     {
         if (m_panel->currentWidget() == m_git) m_git->refresh();
@@ -986,7 +1005,11 @@ Window::Window() : m_runner(this)
     });
     menu->addSeparator();
     add("Focus", QKeySequence("Ctrl+Alt+Z"), [this] { toggleZen(); });
-    m_wrapAction = add("Word wrap", QKeySequence("Alt+Z"), [this](bool on) { setWordWrap(on); });
+    m_readAction = add("Markdown reading view", {}, [this](bool on) { setMarkdownView(on ? "read" : m_markdownEdit); });
+    m_readAction->setCheckable(true);
+    m_besideAction = add("Markdown page beside the source", {}, [this](bool on) { setMarkdownView(on ? "split" : "edit"); });
+    m_besideAction->setCheckable(true);
+    m_wrapAction = add("Word wrap", QKeySequence("Alt+Z"), [this](bool on) { toggleWordWrap(on); });
     m_wrapAction->setCheckable(true);
     m_selectionBarAction = add("Selection toolbar", QKeySequence(), [](bool on) { Editor::selectionBarEnabled = on; });
     m_selectionBarAction->setCheckable(true);
@@ -1436,14 +1459,14 @@ Window::Window() : m_runner(this)
     });
     connect(replaceOne, &QToolButton::clicked, this, [this]
     {
-        if (auto *editor = currentEditor()) editor->replaceNext(m_find->text(), m_replace->text(), findFlags());
+        if (auto *editor = currentEditor(); editor && !onlyReading()) editor->replaceNext(m_find->text(), m_replace->text(), findFlags());
         updateFindCount();
     });
     connect(m_replace, &QLineEdit::returnPressed, replaceOne, &QToolButton::click);
     connect(replaceAll, &QToolButton::clicked, this, [this]
     {
         auto *editor = currentEditor();
-        if (!editor) return;
+        if (!editor || onlyReading()) return;
         m_status->setText(QString("Replaced %1 occurrences").arg(editor->replaceAll(m_find->text(), m_replace->text(), findFlags())));
         updateFindCount();
     });
@@ -1490,7 +1513,30 @@ Window::Window() : m_runner(this)
     for (QWidget *widget : std::initializer_list<QWidget *>{sideToggle, m_backButton, m_forwardButton}) headerLine->addWidget(widget);
     headerLine->addSpacing(4);
     headerLine->addWidget(m_title, 1);
-    headerLine->addWidget(capsule({m_engine, m_typstLabel}));
+    headerLine->addWidget(m_language = capsule({m_engine, m_typstLabel}));
+    // Markdown has no engine to choose: read the page or edit its source.
+    m_markdownSwitch = new QWidget;
+    m_markdownSwitch->setObjectName("segments");
+    m_markdownSwitch->setAttribute(Qt::WA_StyledBackground);
+    auto *switchLayout = new QHBoxLayout(m_markdownSwitch);
+    switchLayout->setContentsMargins(2, 2, 2, 2);
+    switchLayout->setSpacing(2);
+    for (const auto &[view, text, tip] : {std::tuple{"read", "Read", "Read the page · Ctrl+E"}, {"split", "Split", "The source and its page side by side"}, {"edit", "Edit", "Edit the source · Ctrl+E"}})
+    {
+        auto *button = new QToolButton;
+        button->setObjectName("sideSegment");
+        button->setText(text);
+        button->setToolTip(tip);
+        button->setCheckable(true);
+        connect(button, &QToolButton::clicked, this, [this, view = QString(view)]
+        {
+            setMarkdownView(view);
+            if (currentEditor()) currentEditor()->setFocus();
+        });
+        switchLayout->addWidget(button);
+    }
+    m_markdownSwitch->hide();
+    headerLine->addWidget(m_markdownSwitch);
     headerLine->addWidget(m_build);
 #ifndef Q_OS_WIN
     m_menuButton = new QToolButton;
@@ -1815,13 +1861,16 @@ Window::Window() : m_runner(this)
     m_panel->tabBar()->setDrawBase(false);
     m_panel->addTab(m_problemsView, "Problems");
     m_panel->addTab(m_log, "Output");
-    m_agent = new AgentPanel([this]
+    const auto projectDirectory = [this]
     {
         if (!m_workspace.isEmpty()) return m_workspace;
         const QString path = currentEditor() ? currentEditor()->property("path").toString() : QString();
         return path.isEmpty() ? QDir::homePath() : QFileInfo(BuildRunner::rootFile(path)).absolutePath();
-    });
+    };
+    m_agent = new AgentPanel(projectDirectory);
     m_panel->addTab(m_agent, "Agent");
+    m_shell = new ShellPanel(projectDirectory);
+    m_panel->addTab(m_shell, "Terminal");
     connect(m_agent, &AgentPanel::starting, this, [this]
     {
         if (!currentEditor()) return;
@@ -1904,7 +1953,7 @@ Window::Window() : m_runner(this)
         if (!m_vertical) return;
         if (m_panel->currentWidget() == m_git) m_git->refresh();
         else if (m_panel->currentWidget() == m_agent) m_agent->refresh();
-        else return;
+        else if (m_panel->currentWidget() != m_shell) return;
         // Give diffs and terminal sessions enough vertical room.
         showPanel();
         if (const QList<int> sizes = m_vertical->sizes(); !m_panelMaximized && sizes.size() == 2)
@@ -2012,7 +2061,7 @@ Window::Window() : m_runner(this)
             && (!m_buildPdfExisted || pdfInfo.lastModified() != m_buildPdfMtime || pdfInfo.size() != m_buildPdfSize);
         m_pendingSyncAfterBuild = success && !isTypst(m_lastRoot) && syncAfterBuild();
         if (success || (!isTypst(m_lastRoot) && pdfInfo.exists() && (m_pdf->path().isEmpty() || rewritten)))
-            openPdf(pdf);
+            openPdf(pdf, false);
         else if (!success && !m_pdf->path().isEmpty() && m_pdfPages > 0)
         {
             m_pdfStale = true;
@@ -2081,6 +2130,56 @@ Window::Window() : m_runner(this)
     newDocument();
 }
 
+// Commands that change the text wait for the source to be in sight.
+bool Window::onlyReading()
+{
+    if (!currentEditor() || !currentEditor()->reading()) return false;
+    keepStatus("Reading view · Ctrl+E to edit");
+    return true;
+}
+
+// "read", "split" or "edit"; the next file opens the same way.
+void Window::setMarkdownView(const QString &view)
+{
+    auto *editor = currentEditor();
+    if (!editor || !editor->markdown()) return;
+    QSettings().setValue("markdownView", view);
+    if (view != "read") m_markdownEdit = view;
+    editor->setReading(view == "read");
+    editor->setBeside(view == "split");
+    updateMarkdownSwitch();
+}
+
+// Beside a Markdown page an empty PDF pane only takes room, and a split page needs that of any.
+void Window::coverPdf()
+{
+    const auto *editor = currentEditor();
+    const bool cover = editor && editor->markdown() && (editor->beside() || m_pdf->path().isEmpty());
+    if (cover == m_pdfCovered) return;
+    m_pdfCovered = cover;
+    if (cover) { m_pdfReturns = m_zenHidden.removeAll(m_pdfPane) || !m_pdfPane->isHidden(); m_pdfPane->hide(); }
+    else if (std::exchange(m_pdfReturns, false)) { if (m_zenHidden.isEmpty()) m_pdfPane->show(); else if (!m_zenHidden.contains(m_pdfPane)) m_zenHidden << m_pdfPane; }
+}
+
+void Window::updateMarkdownSwitch()
+{
+    auto *editor = currentEditor();
+    const bool markdown = editor && editor->markdown(), reading = markdown && editor->reading();
+    m_readAction->setEnabled(markdown);
+    m_readAction->setChecked(reading);
+    m_besideAction->setEnabled(markdown);
+    m_besideAction->setChecked(markdown && editor->beside());
+    m_wrapAction->setChecked(markdown ? m_proseWrap : m_wordWrap);
+    m_language->setVisible(!markdown);
+    m_markdownSwitch->setVisible(markdown);
+    const auto buttons = m_markdownSwitch->findChildren<QToolButton *>();
+    buttons[0]->setChecked(reading);
+    buttons[1]->setChecked(markdown && editor->beside());
+    buttons[2]->setChecked(!buttons[0]->isChecked() && !buttons[1]->isChecked());
+    coverPdf();
+    updatePosition();
+}
+
 Editor *Window::currentEditor() const { return qobject_cast<Editor *>(m_tabs->currentWidget()); }
 
 // Decodes a source file; empty error means success. Shared by open and external-change reload.
@@ -2118,9 +2217,20 @@ void Window::setSelectionBar(bool on)
 void Window::setWordWrap(bool on)
 {
     m_wordWrap = on;
-    m_wrapAction->setChecked(on);
     for (int i = 0; i < m_tabs->count(); ++i)
-        if (auto *editor = qobject_cast<Editor *>(m_tabs->widget(i))) editor->setWordWrap(on);
+        if (auto *editor = qobject_cast<Editor *>(m_tabs->widget(i)); editor && !editor->markdown()) editor->setWordWrap(on);
+    m_wrapAction->setChecked(currentEditor() && currentEditor()->markdown() ? m_proseWrap : on);
+}
+
+// Alt+Z: Markdown keeps its own choice, for its paragraphs are lines.
+void Window::toggleWordWrap(bool on)
+{
+    if (!currentEditor() || !currentEditor()->markdown()) { setWordWrap(on); return; }
+    m_proseWrap = on;
+    QSettings().setValue("markdownWrap", on);
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (auto *editor = qobject_cast<Editor *>(m_tabs->widget(i)); editor && editor->markdown()) editor->setWordWrap(on);
+    m_wrapAction->setChecked(on);
 }
 
 void Window::watchSource(const QString &path)
@@ -2384,7 +2494,7 @@ void Window::refreshOutline()
             group->setToolTip(0, file.path);
         }
         QList<QPair<int, QTreeWidgetItem *>> parents;
-        for (const auto &entry : Editor::outline(file.text, editor->typst()))
+        for (const auto &entry : Editor::outline(file.text, editor->typst(), editor->markdown()))
         {
             if (entry.kind == OutlineEntry::Label && !labels) continue;
             if (entry.kind == OutlineEntry::Section)
@@ -2668,7 +2778,7 @@ void Window::showPalette(bool files)
     }
     auto *editor = currentEditor();
     if (editor)
-        for (const auto &entry : Editor::outline(editor->toPlainText(), editor->typst()))
+        for (const auto &entry : Editor::outline(editor->toPlainText(), editor->typst(), editor->markdown()))
             if (entry.kind == OutlineEntry::Section && !entry.title.isEmpty())
                 items.append({entry.title, "Section", QString("line %1").arg(entry.line),
                               [editor, line = entry.line] { if (editor) editor->goToLine(line); }});
@@ -2704,7 +2814,7 @@ void Window::showPalette(bool files)
 void Window::updatePosition()
 {
     auto *editor = currentEditor();
-    if (!editor) { m_position->clear(); return; }
+    if (!editor || editor->reading()) { m_position->clear(); return; }
     const QString ending = editor->property("lineEnding").toString();
     m_position->setText(QString("Ln %1, Col %2  ·  %3").arg(editor->lineNumber()).arg(editor->textCursor().positionInBlock() + 1)
         .arg(ending == "\r\n" ? "CRLF" : ending == "\r" ? "CR" : "LF"));
@@ -2757,7 +2867,8 @@ Editor *Window::newDocument(const QString &text)
     connect(editor->document(), &QTextDocument::modificationChanged, this, [this, editor] { setTabTitle(editor); });
     editor->setWordWrap(m_wordWrap);
     if (m_editorFont != QFont()) editor->setEditorFont(m_editorFont);
-    connect(editor, &Editor::wordWrapToggled, this, &Window::setWordWrap);
+    connect(editor, &Editor::readingChanged, this, &Window::updateMarkdownSwitch);
+    connect(editor, &Editor::wordWrapToggled, this, &Window::toggleWordWrap);
     connect(editor, &Editor::agentRequested, this, &Window::askAboutSelection);
     connect(editor, &Editor::fontZoomRequested, this, [this, editor](int steps)
     {
@@ -2810,7 +2921,15 @@ void Window::savePdf(QString target)
 void Window::setTabTitle(Editor *editor)
 {
     QString path = editor->property("path").toString();
-    if (!path.isEmpty()) editor->setTypst(isTypst(path));
+    if (!path.isEmpty())
+    {
+        editor->setTypst(isTypst(path));
+        if (isMarkdown(path) != editor->markdown())
+        {
+            editor->setMarkdown(isMarkdown(path));
+            editor->setWordWrap(editor->markdown() ? m_proseWrap : m_wordWrap);
+        }
+    }
     QString name = path.isEmpty() ? (editor->typst() ? "Untitled.typ" : "Untitled") : QFileInfo(path).fileName();
     if (m_live->editor() == editor) name += " · Live";
     int index = m_tabs->indexOf(editor);
@@ -2827,6 +2946,7 @@ void Window::setTabTitle(Editor *editor)
     m_title->setToolTip(path);
     m_engine->setVisible(!editor->typst());
     m_typstLabel->setVisible(editor->typst());
+    updateMarkdownSwitch();
     setWindowTitle((editor->document()->isModified() ? "● " : "") + name + (m_workspace.isEmpty() ? "" : " — " + QFileInfo(m_workspace).fileName()) + " — FoliTeX");
     if (!m_workspace.isEmpty() && !path.isEmpty()) m_files->setCurrentIndex(m_fileModel->index(path));
 }
@@ -2858,6 +2978,13 @@ bool Window::openSource(const QString &path)
     editor->setProperty("diskHash", sourceHash(bytes));
     editor->document()->setModified(false);
     setTabTitle(editor);
+    // shortcut: laid out in one go, so a file of megabytes opens as source; lay it out in parts if such files matter.
+    if (editor->markdown() && !text.trimmed().isEmpty() && text.size() < 1'000'000)
+    {
+        const QString view = QSettings().value("markdownView", "read").toString();
+        editor->setReading(view == "read");
+        editor->setBeside(view == "split");
+    }
     applyProblems(editor);
     watchSource(absolute);
     addRecent(absolute);
@@ -2875,7 +3002,7 @@ void Window::syncPdfToTab(Editor *editor)
     if (root.isEmpty()) return;
     const QString built = BuildRunner::pdfPath(root);
     if (QFileInfo::exists(built) && (m_pdf->path().isEmpty() || QFileInfo(built) != QFileInfo(m_pdf->path())))
-        openPdf(built);
+        openPdf(built, false);
     // Built, but the problems and the build result are still those of another project.
     const QString folder = path.startsWith(m_workspace + '/') && !m_workspace.isEmpty() ? m_workspace : QFileInfo(root).absolutePath();
     if (!m_lastRoot.isEmpty() && !m_lastRoot.startsWith(folder + '/') && !path.startsWith(QFileInfo(m_lastRoot).absolutePath() + '/'))
@@ -3167,7 +3294,7 @@ void Window::restoreSession(const QVariantMap &session)
     if (current) m_tabs->setCurrentWidget(current);
     if (auto *editor = currentEditor()) editor->ensureCursorVisible();
     QString pdf = session.value("pdf").toString();
-    if (QFileInfo(pdf).isFile()) openPdf(pdf);
+    if (QFileInfo(pdf).isFile()) openPdf(pdf, false);
 }
 
 PdfView *Window::present()
@@ -3393,13 +3520,15 @@ void Window::build()
     if (m_runner.start(source, m_engine->currentText())) m_buildTimer.start();
 }
 
-void Window::openPdf(const QString &path)
+void Window::openPdf(const QString &path, bool asked)
 {
     m_pdfStale = false;
     if (m_pdfPages > 0) updatePageCountLabel();
     if (!m_watcher.files().isEmpty()) m_watcher.removePaths(m_watcher.files());
     m_watcher.addPath(path);
-    if (m_zenHidden.isEmpty()) m_pdfPane->show();
+    const bool later = !m_zenHidden.isEmpty() || (!asked && currentEditor() && currentEditor()->beside());
+    m_pdfReturns = m_pdfCovered && later;
+    if (!later) m_pdfPane->show();
     m_pdf->show(); m_pdf->open(path);
 }
 
@@ -3512,6 +3641,7 @@ void Window::findInEditor(bool backwards)
 {
     auto *editor = currentEditor();
     if (!editor) return;
+    editor->setReading(false);
     editor->findText(m_find->text(), findFlags() | (backwards ? QTextDocument::FindBackward : QTextDocument::FindFlags{}));
     updateFindCount();
 }
@@ -3850,11 +3980,11 @@ void Window::toggleMaximizePanel()
     }
 }
 
-bool Window::isInAgentTerminal(QWidget *widget) const
+bool Window::isInTerminal(QWidget *widget) const
 {
-    if (!m_agent || !widget || !m_agent->isAncestorOf(widget)) return false;
-    for (QWidget *w = widget; w && w != m_agent; w = w->parentWidget())
-        if (w->inherits("QTermWidget")) return true;
+    if (!widget || !m_panel->isAncestorOf(widget)) return false;
+    for (QWidget *w = widget; w != m_panel; w = w->parentWidget())
+        if (w->inherits("QTermWidget") || w->inherits("WindowsTerminal")) return true;
     return false;
 }
 
@@ -3900,16 +4030,16 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         if (menusTucked()) m_topBar->setVisible(!m_topBar->isVisible());
     }
 #endif
-    // Let the embedded Agent terminal receive Ctrl/Alt control chords instead of window shortcuts.
+    // A terminal gets the Ctrl and Alt keys before the window does, save the one that leaves it.
     if (event->type() == QEvent::ShortcutOverride && object->isWidgetType())
     {
         auto *key = static_cast<QKeyEvent *>(event);
         const int k = key->key();
         const bool modifierOnly = k == Qt::Key_Control || k == Qt::Key_Shift || k == Qt::Key_Alt || k == Qt::Key_Meta;
         if (!modifierOnly && (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier))
-            && isInAgentTerminal(static_cast<QWidget *>(object)))
+            && isInTerminal(static_cast<QWidget *>(object)))
         {
-            event->accept();
+            event->setAccepted(key->modifiers() != Qt::ControlModifier || k != Qt::Key_QuoteLeft);
             return true;
         }
     }
@@ -3937,7 +4067,7 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         auto *key = static_cast<QKeyEvent *>(event);
         auto *target = static_cast<QWidget *>(object);
         if (key->key() == Qt::Key_Escape && key->modifiers() == Qt::NoModifier && !QApplication::activePopupWidget()
-            && !isInAgentTerminal(target)
+            && !isInTerminal(target)
             && (m_problemsView->isAncestorOf(target) || m_log->isAncestorOf(target)
                 || (m_pdf->isAncestorOf(target) && !m_pdf->presenting())))
         {

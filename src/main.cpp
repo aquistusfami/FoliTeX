@@ -146,6 +146,8 @@ int main(int argc, char **argv)
         QPushButton#editorAction:focus { border:1px solid #003733; }
         QWidget#segments { background:#3F4947; border-radius:15px; min-height:30px; max-height:30px; }
         QToolButton#sideSegment { color:#BEC9C6; padding:0; min-height:26px; max-height:26px; border-radius:13px; font-size:12px; }
+        QWidget#editorHeader QToolButton#sideSegment { min-width:48px; max-width:48px; min-height:26px; max-height:26px; border-radius:13px; }
+        QWidget#editorHeader QToolButton#sideSegment:checked { background:#5B5B60; }
         QToolButton#sideSegment:hover { background:transparent; color:#DDE4E2; }
         QToolButton#sideSegment:checked { background:#5B5B60; color:#DDE4E2; font-weight:500; }
         QWidget#side { background:#121A19; }

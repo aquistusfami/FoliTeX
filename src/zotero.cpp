@@ -19,7 +19,7 @@
 void Window::citeZotero()
 {
     auto *editor = currentEditor();
-    if (!editor) return;
+    if (!editor || onlyReading()) return;
     const QString path = editor->property("path").toString();
     if (path.isEmpty() || path.endsWith(".bib", Qt::CaseInsensitive))
     { keepStatus("Open a saved TeX source to cite from Zotero"); return; }
