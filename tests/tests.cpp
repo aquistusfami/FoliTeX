@@ -33,7 +33,9 @@
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QLibraryInfo>
 #include <QPdfWriter>
+#include <QVersionNumber>
 #include <QPainter>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -4893,8 +4895,11 @@ void Tests::markdownExport()
     const QString html = QString::fromUtf8(file.readAll());
     for (const QString &part : {"<title>Ghi ch\u00fa &amp; k\u1ebft qu\u1ea3</title>", "<h1 id=\"ghi-ch\u00fa--k\u1ebft-qu\u1ea3\">", "<strong>bold</strong>", "<a href=\"https://example.com/?a=1&amp;b=2\">site</a>", "<code>a&lt;b</code>",
              "src=\"data:image/png;base64,", "class=\"callout\"", "<ul>\n<li>one\n<ol>\n<li>inner</li></ol>\n</li>\n<li class=\"task\"><input type=\"checkbox\" disabled checked> done</li></ul>",
-             "<th style=\"text-align:right\">b</th>", "x &lt; ", "</code></pre>\n<pre><code>ls</code></pre>", ">sly x <a href=\"../b%20c.md#d\">up</a> page<", "<li>first<blockquote>\n<p>quoted</p>\n</blockquote>\n</li>\n<li>second</li>", "inside</code></pre>\n</blockquote>\n<pre><code>outside", "id=\"a\"", "id=\"a-1\"", "id=\"a-2\"", "background:#FFFFFF"})
+             "<th style=\"text-align:right\">b</th>", "x &lt; ", "</code></pre>\n<pre><code>ls</code></pre>", ">sly x <a href=\"../b%20c.md#d\">up</a> page<", "inside</code></pre>\n</blockquote>\n<pre><code>outside", "id=\"a\"", "id=\"a-1\"", "id=\"a-2\"", "background:#FFFFFF"})
         QVERIFY2(html.contains(part), qPrintable(part + "\n" + html.section("<body>", 1).left(3000)));
+    if (QLibraryInfo::version() >= QVersionNumber(6, 12)) // older ones make the quotation an item of its own
+        QVERIFY(html.contains("<li>first<blockquote>\n<p>quoted</p>\n</blockquote>\n</li>\n<li>second</li>"));
+    else QVERIFY(html.contains("quoted"));
     for (const QString &part : {"javascript:", "vbscript:", "<script", "TOPSECRET", "VE9QU0VDUkVU", "x: 1"}) QVERIFY2(!html.contains(part), qPrintable(part));
     const auto pdf = Poppler::Document::load(dir.filePath("out.pdf"));
     QVERIFY(pdf && pdf->numPages() > 3);
@@ -4998,8 +5003,10 @@ void Tests::markdownExtras()
     QVERIFY(view->toPlainText().contains("~~~python\nx"));
     // :emoji and [[note while writing.
     window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
     editor->setReading(false);
     editor->setFocus();
+    QTRY_COMPARE(QApplication::focusWidget(), editor);
     editor->setPlainText("a b a");
     QTest::keyClick(editor, Qt::Key_J, Qt::AltModifier);
     QTest::keyClick(editor, Qt::Key_J, Qt::AltModifier);
