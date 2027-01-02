@@ -159,7 +159,7 @@ QString MarkdownView::prepared(QString text)
         result += QString("![%1](%1)").arg(mathScheme + QString::number(m_formulas.size()));
         m_formulas << Formula{match.captured().replace('\n', ' '), tex.trimmed(), display};
     }
-    return result + QStringView(text).mid(last);
+    return result += QStringView(text).mid(last);
 }
 
 void MarkdownView::refresh()
